@@ -118,16 +118,16 @@ The assistant sends its requests from the server. If the server has no internet 
 
 1. Download `NazarUserSetup-x64-….exe` from the [latest release](https://github.com/claviclecrusher/Nazar/releases/latest) and run it. The installer is not code-signed, so Windows may warn you. Choose **More info**, then **Run anyway**.
 2. Open a folder, or connect to a server.
-3. Open the chat with `Ctrl+Alt+I` and add a key:
+3. Open the chat with `Ctrl+Alt+I` and choose a connection:
 
 | Connection | What you need |
 |---|---|
 | **Claude** | An Anthropic API key |
 | **OpenAI** | An OpenAI API key, and the model names in the settings |
-| **Local** | A server with an OpenAI-compatible API, such as Ollama, LM Studio or llama.cpp |
+| **Models on the Server** | Nothing. Over SSH they run on that server, otherwise on your computer. Nazar finds Ollama, vLLM, llama.cpp and LM Studio there, or installs Ollama on Linux and downloads a model such as Muse Glimmer 1.5 |
 | **Connector** | The address and key of a Connector, which offers Claude Code on your own server as a model |
 
-The provider bills you for what you use. Keys are kept in the secret storage of your computer.
+A model that runs on the server leaves its memory 15 minutes after the last question. The other providers bill you for what you use. Keys are kept in the secret storage of your computer.
 
 When a new version is out, Nazar offers it at the start and installs it with one click.
 

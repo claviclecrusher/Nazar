@@ -186,6 +186,12 @@
         "icon": "$(key)"
       },
       {
+        "command": "aiAssist.manageServerModels",
+        "title": "Models on the Server",
+        "category": "AI Assist",
+        "icon": "$(server)"
+      },
+      {
         "command": "aiAssist.choosePlace",
         "title": "Choose Where AI Assist Runs…",
         "category": "AI Assist"
@@ -245,9 +251,14 @@
           "group": "1_rules@2"
         },
         {
-          "command": "aiAssist.openSettings",
+          "command": "aiAssist.manageServerModels",
           "when": "view == aiAssist.chat",
           "group": "2_settings@1"
+        },
+        {
+          "command": "aiAssist.openSettings",
+          "when": "view == aiAssist.chat",
+          "group": "2_settings@2"
         }
       ],
       "scm/inputBox": [
@@ -333,6 +344,13 @@
         "mac": "ctrl+cmd+i"
       }
     ],
+    "configurationDefaults": {
+      "remote.portsAttributes": {
+        "/nazar/ollama/": {
+          "onAutoForward": "ignore"
+        }
+      }
+    },
     "configuration": {
       "title": "AI Assist",
       "properties": {
@@ -372,7 +390,7 @@
           "type": "string",
           "default": "http://localhost:11434/v1",
           "scope": "machine",
-          "description": "Address of a local OpenAI-compatible server (Ollama, LM Studio, llama.cpp). A project cannot set it, because the key goes to this address."
+          "description": "Address of a local OpenAI-compatible server (Ollama, vLLM, LM Studio, llama.cpp). Over SSH, \"localhost\" is the server. A project cannot set it, because the key goes to this address."
         },
         "aiAssist.local.models": {
           "type": "array",
@@ -381,6 +399,47 @@
           },
           "default": [],
           "description": "Local models offered in the model menu. Leave empty to list the models the local server reports."
+        },
+        "aiAssist.local.discover": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Look for model servers where AI Assist runs (over SSH, on the server) and offer their models in the model menu: Ollama (port 11434), vLLM (8000), llama.cpp (8080) and LM Studio (1234). They are only asked for their list of models. A model gets your code only once the model menu shows it as the picked one. When the one you picked is not there, such as on another server, that is another one of these, but never one that runs in the cloud."
+        },
+        "aiAssist.local.servers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Addresses of further model servers, such as `http://10.0.0.2:8000/v1`. Add one that needs a key in [Models on the Server](command:aiAssist.manageServerModels). A project cannot set them."
+        },
+        "aiAssist.local.unloadAfterMinutes": {
+          "type": "number",
+          "default": 15,
+          "minimum": 1,
+          "scope": "application",
+          "description": "Minutes after the last question until Ollama takes a model, with all it remembers of the conversations, out of the memory of the GPU and the computer. The next question loads it again, which takes a while. LM Studio keeps to it for models that it loaded for a question. vLLM and llama.cpp do not take it from Nazar."
+        },
+        "aiAssist.local.contextLength": {
+          "type": "number",
+          "default": 64000,
+          "minimum": 0,
+          "scope": "machine",
+          "description": "How many tokens of a conversation a model of Ollama sees. More needs more memory of the GPU; what does not fit there runs on the processor and is slow. The makers of Ollama advise at least 64000 for assistants. 0 leaves it to Ollama, which takes only 4000 on a GPU with less than 24 GB."
+        },
+        "aiAssist.local.effort": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "examples": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "description": "How much a model of Ollama thinks before it answers, for models with such levels, such as Muse Glimmer 1.5 (low, medium, high, xhigh). Empty: what its makers chose, for Muse Glimmer 1.5 that is xhigh, the slowest. Models without the level ignore it."
         },
         "aiAssist.connector.baseUrl": {
           "type": "string",

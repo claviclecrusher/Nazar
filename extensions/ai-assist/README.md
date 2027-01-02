@@ -70,7 +70,8 @@ The built-in AI assistant of Nazar, a fork of VS Code. It talks to Claude, OpenA
 1. Press **Add Claude API Key…** in the chat panel, or run **AI Assist: Set API Key…** and pick the connection (Claude, OpenAI, Local, Connector). The key is tried out by asking the provider for its list of models, and a wrong one is refused at once. Keys are kept in the secret storage of this computer. A question that was sent before there was a key goes on by itself. Without a stored Claude key, the Anthropic SDK looks for its own credentials (`ANTHROPIC_API_KEY`, or the sign-in of `ant auth login`).
 2. **AI Assist: Manage API Keys**, the key button above the chat, opens a tab with the key of each connection. It shows the last four characters of a stored key, and the address it goes to when `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` leads elsewhere than to the provider, and adds, changes, checks and removes keys. **Check** asks the provider for its list of models, which costs nothing.
 3. The **Connector** offers Claude Code on your own server as a model. It asks for its address and key and reports its models by itself. They are shown as `cn-opus-5.6`, with the version the Connector reports, or as `cn-opus` when it does not report one. The first time, the chat changes to its Opus model; inline edits and commit messages keep theirs until you choose another. It does not take pictures. With a remote folder the SSH server has to reach the address.
-4. Adjust the model lists in Settings under **AI Assist**:
+4. [Models on the server](#models-on-the-server) need no key.
+5. Adjust the model lists in Settings under **AI Assist**:
 
 | Setting | Meaning |
 |---|---|
@@ -79,6 +80,11 @@ The built-in AI assistant of Nazar, a fork of VS Code. It talks to Claude, OpenA
 | `aiAssist.openai.models` | OpenAI models in the model menu (shown once a key is set) |
 | `aiAssist.local.baseUrl` | Address of the local server (default `http://localhost:11434/v1`). Only in the user or remote settings: a project cannot set it, because the key goes to this address |
 | `aiAssist.local.models` | Local models; empty lists what the server reports |
+| `aiAssist.local.discover` | Look for model servers at their usual ports (default on) |
+| `aiAssist.local.servers` | Addresses of further model servers |
+| `aiAssist.local.unloadAfterMinutes` | Minutes after the last question until Ollama takes a model out of memory (default 15) |
+| `aiAssist.local.contextLength` | How many tokens of a conversation a model of Ollama sees (default 64000). Each server has its own |
+| `aiAssist.local.effort` | How much a model of Ollama thinks, for models that have levels. Empty: what its makers chose |
 | `aiAssist.connector.baseUrl` | Address of the Connector (default `http://localhost:8787/v1`), set with its key. Only in the user settings, for all servers |
 | `aiAssist.chat.maxToolRounds` | Rounds of lookups and edits per message (default 30) |
 | `aiAssist.completion.enabled` | Completion while typing (default off) |
@@ -87,6 +93,18 @@ The built-in AI assistant of Nazar, a fork of VS Code. It talks to Claude, OpenA
 | `aiAssist.summary.changedPercent` | How much of a function has to be different for that (default 20) |
 
 The extension turns off the built-in Copilot features by default (`chat.disableAIFeatures`). Set that to `false` to have both.
+
+### Models on the server
+
+Open models run where the extension runs: over SSH on the server, otherwise on your computer, where the tab is called **Local Models**. The model menu of the chat lists what is there, as `Server · muse-glimmer-1.5:30b`. Its last entry, **Models on the Server…**, opens a tab:
+
+- It shows the model servers that were found at their usual ports: Ollama (11434), vLLM (8000), llama.cpp (8080) and LM Studio (1234). They are only asked for their list of models. **Add Address…** adds another one, also on another machine that the server reaches, with its key if it needs one.
+- **Download** gets Muse Glimmer 1.5 (19 GB, for a GPU with 24 GB), and **Download Another Model…** any model of the Ollama library. Without an Ollama that is new enough, Nazar asks first and then installs the official one into `~/.local/share/nazar/ollama`, without the rights of an administrator. This works on Linux. That one listens only to the server itself, at a port of its own for each user, and keeps its models in `~/.ollama/models`. Another Ollama stays as it is. To remove it, end the process and delete the folder.
+- Each model of Ollama shows whether it is in memory, how much of that is on the GPU, and when it leaves. **Unload Now** takes it out at once, and **Delete…** removes it from the disk.
+
+A model is loaded with the first question, and the chat says so meanwhile. 15 minutes after the last question Ollama takes it out of the memory of the GPU and the computer, with all it remembers of the conversation. This also holds after the window is closed. LM Studio gets the same time for models that it loads for a question. vLLM keeps its model until it is stopped, and llama.cpp unless it is started with `--sleep-idle-seconds`. Nazar cannot change that, and the tab says so.
+
+A conversation that is longer than `aiAssist.local.contextLength` ends with a message. Ollama by itself would silently leave out its beginning. When not everything fits on the GPU the tab shows it, because the model is slow then. A smaller context length helps.
 
 ### The `.nazar` folder
 
@@ -202,6 +220,7 @@ With a remote folder the extension runs on the server: requests to the model lea
 ## How it works
 
 - `src/model.ts` calls the models: Claude through `@anthropic-ai/sdk` (streaming, effort, server-side refusal fallbacks, prompt caching), OpenAI, local servers and the Connector through `openai` chat completions. Both run the same tool loop.
+- `src/modelServers.ts` finds the model servers and their models. `src/ollama.ts` talks to Ollama with its own API, because the OpenAI-compatible one cannot set how long a model stays or how much it sees. `src/ownOllama.ts` installs and starts the Ollama of Nazar. `src/serversPanel.ts` and `media/servers.*` are the tab.
 - `src/apiKey.ts` asks for a key and tries it out. `src/keysPanel.ts` and `media/keys.*` are the tab with the keys. `src/place.ts` chooses between the server and this computer. `src/restricted.ts` waits for the trust in the folder.
 - `src/tools.ts` defines the tools, and `toolsFor` which of them each mode has. Paths outside the workspace are refused. `src/modes.ts` has the modes and tells which commands Auto asks about. `src/tempFiles.ts` writes the plans and temporary files.
 - `src/projects.ts` decides what the assistant may read: the project that the user chose and those they named. The workbench keeps the choice (`coreProjectService.ts` of `contrib/coreView`) and passes it on with `_aiAssist.setProject`.
@@ -230,7 +249,7 @@ Tests:
     cd extensions/ai-assist && node --test test/*.test.mjs     # text helpers
     node extensions/ai-assist/test/e2e/run.mjs                 # the editor against a mock model server; add --show for a window, --only <step>,<step> for some steps
 
-`test/e2e/packaged.mts` uses the built editor with keys and clicks, in a local folder or on an SSH server; the build workflow runs it on Windows. `test/e2e/coreView.mts` does the same with the structure view and the algorithm view. `test/e2e/gitMerge.mts` makes a repository whose remote conflicts with it, and compares, merges and undoes the merge with clicks. `test/e2e/firstUse.mts` goes the way of a new user on an SSH server, from the first start to the next day, and takes a picture of every step. `test/e2e/python.mts` installs the Python extensions from Open VSX on an SSH server prepared with `pythonServer.sh` and uses them.
+`test/e2e/packaged.mts` uses the built editor with keys and clicks, in a local folder or on an SSH server; the build workflow runs it on Windows. `test/e2e/coreView.mts` does the same with the structure view and the algorithm view. `test/e2e/gitMerge.mts` makes a repository whose remote conflicts with it, and compares, merges and undoes the merge with clicks. `test/e2e/serverModels.mts` finds, downloads, uses, unloads and deletes models, with a stand-in for Ollama. `test/e2e/firstUse.mts` goes the way of a new user on an SSH server, from the first start to the next day, and takes a picture of every step. `test/e2e/python.mts` installs the Python extensions from Open VSX on an SSH server prepared with `pythonServer.sh` and uses them.
 
 The end-to-end test needs no key and calls no real model.
 

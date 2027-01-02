@@ -316,7 +316,9 @@ jobs:
           node extensions/ai-assist/test/e2e/coreView.mts --app $env:EDITOR_EXE @server --out core-ssh-test
           $views = $LASTEXITCODE
           node extensions/ai-assist/test/e2e/gitMerge.mts --app $env:EDITOR_EXE @server --out merge-ssh-test
-          if ($connection -ne 0 -or $assistant -ne 0 -or $firstUse -ne 0 -or $views -ne 0 -or $LASTEXITCODE -ne 0) { Get-Content sshd.log -Tail 30; throw "failed" }
+          $merge = $LASTEXITCODE
+          node extensions/ai-assist/test/e2e/serverModels.mts --app $env:EDITOR_EXE @server --out models-ssh-test
+          if ($connection -ne 0 -or $assistant -ne 0 -or $firstUse -ne 0 -or $views -ne 0 -or $merge -ne 0 -or $LASTEXITCODE -ne 0) { Get-Content sshd.log -Tail 30; throw "failed" }
 
       # Scripts are not allowed, as Windows has it without any settings.
       - name: Test AI Assist on Windows
@@ -329,6 +331,8 @@ jobs:
           node extensions/ai-assist/test/e2e/coreView.mts --app $env:EDITOR_EXE --out core-windows-test
           if ($LASTEXITCODE -ne 0) { throw "failed" }
           node extensions/ai-assist/test/e2e/gitMerge.mts --app $env:EDITOR_EXE --out merge-windows-test
+          if ($LASTEXITCODE -ne 0) { throw "failed" }
+          node extensions/ai-assist/test/e2e/serverModels.mts --app $env:EDITOR_EXE --out models-windows-test
           if ($LASTEXITCODE -ne 0) { throw "failed" }
           node extensions/ai-assist/test/e2e/run.mjs --app $env:EDITOR_EXE
           if ($LASTEXITCODE -ne 0) { throw "failed" }

@@ -8,7 +8,10 @@ import { loadConfig } from '@anthropic-ai/sdk/lib/credentials';
 import OpenAI from 'openai';
 import * as vscode from 'vscode';
 import { runsOnServer } from './place';
-import { ModelPick, Provider, providerNames, ServerModel } from './settings';
+import { ServerModel } from './modelServers';
+import { AnswerPiece, Message, Ollama } from './ollama';
+import { ModelPick, Provider, providerNames } from './settings';
+import { ServerConnectionError, ServerError, wellFormed } from './serverRequest';
 import { ThoughtFilter, withoutThoughts } from './thoughts';
 
 // Calls to the models: a one-shot completion (inline edit) and the tool loop of the chat.
@@ -98,11 +101,7 @@ class NoKeyError extends Error {
 	}
 }
 
-/** Sends a request without halves of characters. A text that was cut in the middle of an emoji ends with one, and every request with it would be refused. */
-const fetchWellFormed: typeof fetch = (input, init) => fetch(input, typeof init?.body === 'string'
-	// JSON has whole characters as they are, and only halves in this form.
-	? { ...init, body: init.body.replace(/\\(?:ud[89a-f][0-9a-f]{2}|.)/g, found => found.length > 2 ? '\\ufffd' : found) }
-	: init);
+const fetchWellFormed: typeof fetch = (input, init) => fetch(input, typeof init?.body === 'string' ? { ...init, body: wellFormed(init.body) } : init);
 
 function anthropicClient(pick: ModelPick): Anthropic {
 	// Without a stored key the SDK finds its own credentials (environment, `ant auth login`).
@@ -125,6 +124,11 @@ function openaiClient(pick: ModelPick): OpenAI {
 /** The Connector runs Claude and takes its effort, but under the name OpenAI has for it. */
 function connectorEffort(pick: ModelPick, effort = pick.effort): { reasoning_effort?: ModelPick['effort'] } {
 	return pick.provider === 'connector' ? { reasoning_effort: effort } : {};
+}
+
+/** How long LM Studio keeps a model in memory after the last request, in seconds. The client does not know the field. */
+function lmStudioTtl(pick: ModelPick): object {
+	return pick.kind === 'lmstudio' && pick.run ? { ttl: pick.run.unloadAfter * 60 } : {};
 }
 
 function claudeOptions(pick: ModelPick): { output_config?: { effort: ModelPick['effort'] }; betas?: string[]; fallbacks?: 'default' } {
@@ -153,6 +157,8 @@ function tooLong(): string {
 	return vscode.l10n.t("The conversation is too long for the model. Start a new chat.");
 }
 
+const isTooLong = /prompt is too long|context[_ ](?:length|window|size)|maximum context/i;
+
 /** What can be done about a problem. */
 export type ProblemKind = 'noKey' | 'badKey' | 'unreachable' | 'noModel' | 'other';
 
@@ -163,14 +169,14 @@ export interface Problem {
 
 /** An error as the user gets to see it. `provider` is the one that was asked, where that is known. */
 export function describeProblem(err: unknown, provider: Provider | undefined = err instanceof Anthropic.APIError ? 'claude' : undefined): Problem {
-	const name = provider ? providerNames[provider] : vscode.l10n.t("The AI service");
+	const name = provider === 'local' ? vscode.l10n.t("The model server") : provider ? providerNames[provider] : vscode.l10n.t("The AI service");
 	if (isCancellation(err)) {
 		return { kind: 'other', message: vscode.l10n.t("Cancelled.") };
 	}
 	if (err instanceof NoKeyError || (err instanceof Error && /Could not resolve authentication|apiKey|authToken/i.test(err.message) && !(err instanceof Anthropic.APIError))) {
 		return { kind: 'noKey', message: vscode.l10n.t("There is no {0} API key yet. Add one with \"AI Assist: Set API Key…\".", err instanceof NoKeyError ? providerNames[err.provider] : provider === 'openai' ? providerNames.openai : providerNames.claude) };
 	}
-	if (err instanceof Anthropic.AuthenticationError || err instanceof OpenAI.AuthenticationError) {
+	if (err instanceof Anthropic.AuthenticationError || err instanceof OpenAI.AuthenticationError || (err instanceof ServerError && err.status === 401)) {
 		return { kind: 'badKey', message: vscode.l10n.t("{0} did not accept the API key. Change it with \"AI Assist: Set API Key…\".", name) };
 	}
 	if (provider === 'connector' && err instanceof OpenAI.RateLimitError) {
@@ -181,13 +187,13 @@ export function describeProblem(err: unknown, provider: Provider | undefined = e
 	if (err instanceof Anthropic.RateLimitError || (err instanceof OpenAI.RateLimitError && err.code !== 'insufficient_quota')) {
 		return { kind: 'other', message: vscode.l10n.t("{0} allows no more requests at the moment. Try again in a minute.", name) };
 	}
-	if (err instanceof Anthropic.NotFoundError || err instanceof OpenAI.NotFoundError) {
+	if (err instanceof Anthropic.NotFoundError || err instanceof OpenAI.NotFoundError || (err instanceof ServerError && err.status === 404)) {
 		return { kind: 'noModel', message: vscode.l10n.t("{0} does not know this model. Pick another one below, or correct the list of models in the settings.", name) };
 	}
 	// `terminated` is what an answer ends with that was cut off in the middle.
-	if (err instanceof Anthropic.APIConnectionError || err instanceof OpenAI.APIConnectionError || (err instanceof TypeError && err.message === 'terminated')) {
+	if (err instanceof Anthropic.APIConnectionError || err instanceof OpenAI.APIConnectionError || err instanceof ServerConnectionError || (err instanceof TypeError && err.message === 'terminated')) {
 		if (provider === 'local') {
-			return { kind: 'unreachable', message: runsOnServer() ? vscode.l10n.t("No local model server answers. AI Assist runs on the SSH server, so \"localhost\" in the address means that server.") : vscode.l10n.t("No local model server answers. Check that it is running, and its address in the settings.") };
+			return { kind: 'unreachable', message: runsOnServer() ? vscode.l10n.t("No local model server answers. AI Assist runs on the SSH server, so \"localhost\" in the address means that server.") : vscode.l10n.t("No local model server answers. Check that it is running.") };
 		}
 		if (provider === 'connector') {
 			return { kind: 'unreachable', message: runsOnServer() ? vscode.l10n.t("The Connector does not answer. AI Assist runs on the SSH server, so that server has to reach the address of the Connector, and \"localhost\" in it means that server.") : vscode.l10n.t("The Connector does not answer. Check that it is running, and its address in \"AI Assist: Manage API Keys\".") };
@@ -200,7 +206,13 @@ export function describeProblem(err: unknown, provider: Provider | undefined = e
 		};
 	}
 	const message = err instanceof Error ? err.message : String(err);
-	if ((err instanceof Anthropic.APIError || err instanceof OpenAI.APIError) && (err.status === 413 || /prompt is too long|context[_ ](?:length|window)|maximum context/i.test(message))) {
+	if (err instanceof ServerError && (err.status === 413 || isTooLong.test(message))) {
+		return { kind: 'other', message: vscode.l10n.t("The conversation is too long for the model. Start a new chat, or raise \"aiAssist.local.contextLength\" in the settings if the GPU has memory left.") };
+	}
+	if (provider === 'local' && /does not support tools/.test(message)) {
+		return { kind: 'noModel', message: vscode.l10n.t("This model cannot use tools, and the chat reads and changes files with them. Pick another one below. It still works for inline edits and summaries.") };
+	}
+	if ((err instanceof Anthropic.APIError || err instanceof OpenAI.APIError) && (err.status === 413 || isTooLong.test(message))) {
 		return { kind: 'other', message: tooLong() };
 	}
 	return { kind: 'other', message: message.slice(0, 500) };
@@ -268,6 +280,23 @@ function answerOf({ provider }: ModelPick, content: string | null | undefined): 
 	return provider === 'local' ? withoutThoughts(content ?? '') : content ?? '';
 }
 
+function ollama(pick: ModelPick): Ollama | undefined {
+	return pick.kind === 'ollama' && pick.baseUrl ? new Ollama(pick.baseUrl, pick.key) : undefined;
+}
+
+const defaultRun = { unloadAfter: 15, contextLength: 0, effort: '' };
+
+/** A whole answer of Ollama, for a request without tools. */
+async function ollamaAnswer(server: Ollama, pick: ModelPick, system: string, user: string, signal: AbortSignal, quick?: number): Promise<{ readonly text: string; readonly cutOff: boolean }> {
+	let text = '';
+	let cutOff = false;
+	for await (const { choices: [{ delta, finish_reason }] } of server.chat(pick.model, [{ role: 'system', content: system }, { role: 'user', content: user }], [], pick.run ?? defaultRun, signal, quick)) {
+		text += delta.content ?? '';
+		cutOff = finish_reason === 'length';
+	}
+	return { text: answerOf(pick, text), cutOff };
+}
+
 /** One request, one answer, no tools. */
 export function complete(pick: ModelPick, system: string, user: string, token: vscode.CancellationToken): Promise<string> {
 	return withSignal(token, async signal => {
@@ -288,10 +317,19 @@ export function complete(pick: ModelPick, system: string, user: string, token: v
 			}
 			return final.content.map(block => block.type === 'text' ? block.text : '').join('');
 		}
+		const server = ollama(pick);
+		if (server) {
+			const { text, cutOff } = await ollamaAnswer(server, pick, system, user, signal);
+			if (cutOff) {
+				throw new QuietError(vscode.l10n.t("The answer was cut off (too long). Try a shorter selection."));
+			}
+			return text;
+		}
 		const response = await openaiClient(pick).chat.completions.create({
 			model: pick.model,
 			messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
 			...connectorEffort(pick),
+			...lmStudioTtl(pick),
 		}, { signal });
 		const choice = response.choices[0];
 		if (!choice?.message) {
@@ -329,6 +367,14 @@ export function completeCode(pick: ModelPick, system: string, user: string, toke
 				text: answer.stop_reason === 'refusal' ? '' : answer.content.map(block => block.type === 'text' ? block.text : '').join(''),
 				cutOff: answer.stop_reason === 'max_tokens',
 			};
+		}
+		const server = ollama(pick);
+		if (server) {
+			if (!await server.isReady(pick.model, pick.run ?? defaultRun, signal)) {
+				return { text: '', cutOff: false };
+			}
+			// Also a model that cannot stop thinking needs room for the answer.
+			return ollamaAnswer(server, pick, system, user, AbortSignal.any([signal, AbortSignal.timeout(options.timeout)]), maxCompletionTokens + 1024);
 		}
 		const answer = await openaiClient(pick).chat.completions.create({
 			model: pick.model,
@@ -509,12 +555,13 @@ function isJson(text: string): boolean {
 }
 
 async function openaiLoop(request: LoopRequest, signal: AbortSignal): Promise<void> {
-	const client = openaiClient(request.pick);
+	const server = ollama(request.pick);
+	const client = server ? undefined : openaiClient(request.pick);
 	const tools = (): OpenAI.Chat.Completions.ChatCompletionTool[] => request.tools().map(tool => ({
 		type: 'function',
 		function: { name: tool.name, description: tool.description, parameters: { ...tool.input_schema } },
 	}));
-	const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+	const messages: Message[] = [
 		{ role: 'system', content: `${request.system}\n\n${request.workspace}` },
 		...request.turns.map((turn): OpenAI.Chat.Completions.ChatCompletionMessageParam => turn.role === 'user' ? { role: 'user', content: openaiUserContent(turn) } : { role: 'assistant', content: turn.content }),
 	];
@@ -528,15 +575,20 @@ async function openaiLoop(request: LoopRequest, signal: AbortSignal): Promise<vo
 	let rounds = 0;
 	for (; ;) {
 		// Streamed: text appears as it comes; tool calls are assembled from their pieces.
-		const stream = await client.chat.completions.create({
+		if (await server?.isLoaded(request.pick.model, signal) === false) {
+			request.onStatus(vscode.l10n.t("Loading the model into memory…"));
+		}
+		const stream: AsyncIterable<AnswerPiece> = server ? server.chat(request.pick.model, messages, tools(), request.pick.run ?? defaultRun, signal) : await client!.chat.completions.create({
 			model: request.pick.model,
 			messages,
 			tools: tools(),
 			stream: true,
 			stream_options: { include_usage: true },
 			...connectorEffort(request.pick),
+			...lmStudioTtl(request.pick),
 		}, { signal });
 		let content = '';
+		let thinking = '';
 		let finish: string | null = null;
 		const thoughts = request.pick.provider === 'local' ? new ThoughtFilter() : undefined;
 		const addText = (delta: string) => {
@@ -557,6 +609,12 @@ async function openaiLoop(request: LoopRequest, signal: AbortSignal): Promise<vo
 				continue;
 			}
 			finish = choice.finish_reason ?? finish;
+			if (chunk.thinking) {
+				if (!thinking) {
+					request.onStatus(vscode.l10n.t("Thinking…"));
+				}
+				thinking += chunk.thinking;
+			}
 			const delta = choice.delta;
 			if (delta?.content) {
 				addText(thoughts ? thoughts.push(delta.content) : delta.content);
@@ -583,6 +641,7 @@ async function openaiLoop(request: LoopRequest, signal: AbortSignal): Promise<vo
 			role: 'assistant',
 			// The Connector goes on with a session only when it gets its answer back as it keeps it.
 			content: request.pick.provider === 'connector' ? content.trim() : content,
+			...(thinking ? { thinking } : {}),
 			// Local servers such as the one of llama.cpp refuse the whole conversation when the input of a call in it is not JSON.
 			...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: isJson(call.arguments) ? call.arguments : '{}' } })) } : {}),
 		});

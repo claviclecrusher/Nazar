@@ -3301,12 +3301,18 @@ export class Repository implements Disposable {
 			return;
 		}
 
-		if (!this.operations.isIdle()) {
+		// Operations write to the git folder themselves, and end with the state after that. The status does not write
+		// there. It may have read a file before it changed, so a change that comes meanwhile needs a status after it.
+		if (!this.operations.isIdle() && !this.operations.isOnlyRunning(OperationKind.Status) && this.isInGitFolder(uri)) {
 			this.logger.trace('[Repository][onFileChange] Skip running git status because an operation is running.');
 			return;
 		}
 
 		this.eventuallyUpdateWhenIdleAndWait();
+	}
+
+	private isInGitFolder(uri: Uri): boolean {
+		return [this.dotGit.path, this.dotGit.commonPath].some(folder => folder && isDescendant(folder, uri.fsPath));
 	}
 
 	@debounce(1000)

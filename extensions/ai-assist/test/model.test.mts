@@ -136,7 +136,7 @@ test('what the user is told when a local server fails', async () => {
 	];
 	assert.deepStrictEqual(problems, [
 		{ kind: 'other', message: 'The model returned no answer.' },
-		{ kind: 'unreachable', message: 'No local model server answers. Check that it is running, and its address in the settings.' },
+		{ kind: 'unreachable', message: 'No local model server answers. Check that it is running.' },
 		{ kind: 'other', message: '429 The quota is used up.' },
 		{ kind: 'other', message: 'Connector allows no more requests at the moment: The limit resets at 3pm.' },
 	]);

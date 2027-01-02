@@ -17,13 +17,16 @@ import { KeysPanel } from './keysPanel';
 import { Marks } from './marks';
 import { MergeAssist, ProposeRequest } from './mergeAssist';
 import { friendly, hasClaudeCredentials, listModels } from './model';
+import { findServers, withoutTwins } from './modelServers';
 import { Mode } from './modes';
+import { ownServer } from './ownOllama';
 import { PendingEdits } from './pendingEdits';
 import { choosePlace } from './place';
 import { KnownCode, Recommender } from './recommender';
 import { whenTrusted } from './restricted';
 import { RuleChecker, RuleRequest } from './ruleCheck';
 import { openProjectRules } from './rules';
+import { ServersPanel } from './serversPanel';
 import { Settings } from './settings';
 import { Summarizer } from './summarizer';
 import { Projects } from './projects';
@@ -50,7 +53,10 @@ async function keepStoragePrivate({ globalStorageUri }: vscode.ExtensionContext)
 
 function start(context: vscode.ExtensionContext): void {
 	keepStoragePrivate(context);
-	const settings = new Settings(context, listModels, hasClaudeCredentials);
+	const settings = new Settings(context, listModels, hasClaudeCredentials, async addresses => {
+		const own = await ownServer();
+		return findServers(own ? withoutTwins([...addresses, own]) : addresses);
+	});
 	const pending = new PendingEdits();
 	const marks = new Marks();
 	const background = new BackgroundCommands(context);
@@ -71,8 +77,10 @@ function start(context: vscode.ExtensionContext): void {
 	const mergeAssist = new MergeAssist(settings, () => chat.lastQuestion);
 	const keys = new KeysPanel(context, settings, () => chat.refresh());
 
+	const servers = new ServersPanel(context, settings, () => chat.refresh());
+
 	context.subscriptions.push(
-		pending, marks, background, watcher, projects, symbols, summarizer, chat, completion, ruleChecker, mergeAssist, keys,
+		pending, marks, background, watcher, projects, symbols, summarizer, chat, completion, ruleChecker, mergeAssist, keys, servers,
 		vscode.languages.registerCodeActionsProvider({ pattern: '**' }, new FixWithAi(), FixWithAi.metadata),
 		vscode.window.registerWebviewViewProvider(ChatView.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
 		vscode.commands.registerCommand('aiAssist.openChat', () => chat.show()),
@@ -143,6 +151,7 @@ function start(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand('aiAssist.openProjectRules', () => openProjectRules(projects.folder).catch(error => vscode.window.showErrorMessage(friendly(error)))),
 		vscode.commands.registerCommand('aiAssist.openGlobalRules', () => vscode.commands.executeCommand('workbench.action.openSettings', '@id:aiAssist.rules')),
 		vscode.commands.registerCommand('aiAssist.manageApiKeys', () => keys.show()),
+		vscode.commands.registerCommand('aiAssist.manageServerModels', () => servers.show()),
 		vscode.commands.registerCommand('aiAssist.choosePlace', () => choosePlace()),
 		vscode.workspace.onDidChangeConfiguration(event => {
 			if (event.affectsConfiguration('aiAssist')) {

@@ -1,0 +1,112 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/* On top of keys.css. */
+
+.server {
+	border: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent));
+	border-radius: 8px;
+	margin-bottom: 12px;
+	padding: 14px 16px;
+}
+
+.head, .model {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 12px;
+}
+
+.head + .model, .model + .model, .download:not(:empty) + .model {
+	border-top: 1px solid var(--vscode-panel-border, transparent);
+	margin-top: 10px;
+	padding-top: 10px;
+}
+
+.head + .download:empty + .model {
+	border-top: 1px solid var(--vscode-panel-border, transparent);
+	margin-top: 10px;
+	padding-top: 10px;
+}
+
+.name {
+	font-family: var(--vscode-editor-font-family);
+}
+
+.badge {
+	background: var(--vscode-badge-background);
+	border-radius: 8px;
+	color: var(--vscode-badge-foreground);
+	font-family: var(--vscode-font-family);
+	font-size: 0.85em;
+	margin-left: 8px;
+	padding: 1px 8px;
+}
+
+.memory {
+	color: var(--vscode-foreground);
+}
+
+.cards {
+	margin-bottom: 12px;
+}
+
+.none {
+	margin: 0 0 12px;
+}
+
+.download:not(:empty) {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 12px;
+	margin-top: 10px;
+}
+
+.download .result {
+	flex: 1 1 200px;
+}
+
+.download .whole {
+	flex-basis: 100%;
+}
+
+.download progress {
+	appearance: none;
+	background: var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	border: none;
+	border-radius: 2px;
+	flex: 1 1 160px;
+	height: 4px;
+	overflow: hidden;
+}
+
+.download progress::-webkit-progress-bar {
+	background: transparent;
+}
+
+.download progress::-webkit-progress-value {
+	background: var(--vscode-button-background);
+}
+
+.download:first-child {
+	margin-top: 0;
+}
+
+button:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+button.link {
+	background: none;
+	border: none;
+	color: var(--vscode-textLink-foreground);
+	padding: 0;
+}
+
+button.link:hover {
+	background: none;
+	text-decoration: underline;
+}
