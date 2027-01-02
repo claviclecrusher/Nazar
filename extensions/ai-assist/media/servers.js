@@ -87,7 +87,7 @@
 				bar.value = state.part;
 				download.append(bar);
 			}
-			download.append(button('Cancel', { type: 'cancel' }));
+			download.append(button('Cancel', { type: 'cancel' }), el('div', 'note whole', ['It stops when you close this window. The next download goes on from there.']));
 		}
 		for (const node of document.querySelectorAll('button.start')) {
 			/** @type {HTMLButtonElement} */ (node).disabled = isRunning;

@@ -193,7 +193,7 @@ export function describeProblem(err: unknown, provider: Provider | undefined = e
 	// `terminated` is what an answer ends with that was cut off in the middle.
 	if (err instanceof Anthropic.APIConnectionError || err instanceof OpenAI.APIConnectionError || err instanceof ServerConnectionError || (err instanceof TypeError && err.message === 'terminated')) {
 		if (provider === 'local') {
-			return { kind: 'unreachable', message: runsOnServer() ? vscode.l10n.t("No local model server answers. AI Assist runs on the SSH server, so \"localhost\" in the address means that server.") : vscode.l10n.t("No local model server answers. Check that it is running, and its address in the settings.") };
+			return { kind: 'unreachable', message: runsOnServer() ? vscode.l10n.t("No local model server answers. AI Assist runs on the SSH server, so \"localhost\" in the address means that server.") : vscode.l10n.t("No local model server answers. Check that it is running.") };
 		}
 		if (provider === 'connector') {
 			return { kind: 'unreachable', message: runsOnServer() ? vscode.l10n.t("The Connector does not answer. AI Assist runs on the SSH server, so that server has to reach the address of the Connector, and \"localhost\" in it means that server.") : vscode.l10n.t("The Connector does not answer. Check that it is running, and its address in \"AI Assist: Manage API Keys\".") };

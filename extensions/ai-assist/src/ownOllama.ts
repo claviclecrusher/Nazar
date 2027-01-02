@@ -183,7 +183,8 @@ async function run(): Promise<void> {
 		if (await answers()) {
 			return;
 		}
-		if (isGone) {
+		// Another window may have started it at the same moment, and then this one found its port taken.
+		if (isGone && await findProcess() === undefined) {
 			break;
 		}
 		await new Promise(resolve => setTimeout(resolve, 200));

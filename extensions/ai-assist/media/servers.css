@@ -68,6 +68,10 @@
 	flex: 1 1 200px;
 }
 
+.download .whole {
+	flex-basis: 100%;
+}
+
 .download progress {
 	appearance: none;
 	background: var(--vscode-editorWidget-border, var(--vscode-panel-border));

@@ -238,7 +238,13 @@ export class Settings {
 	/** The model servers where AI Assist runs, and those at the addresses in the settings (looked for at most once a minute). */
 	servers(): Promise<ModelServer[]> {
 		if (!this.localServers || Date.now() - this.localServers.at >= 60_000) {
-			this.localServers = { at: Date.now(), servers: this.serverAddresses().then(addresses => this.findServers(addresses)) };
+			const look = this.localServers = { at: Date.now(), servers: this.serverAddresses().then(addresses => this.findServers(addresses)) };
+			look.servers.then(servers => {
+				if (!servers.some(({ problem }) => !problem) && this.localServers === look) {
+					// The one that is started next has to be known at once: without its kind Ollama would not be told when to unload the model.
+					this.localServers = undefined;
+				}
+			}, () => undefined);
 		}
 		return this.localServers.servers;
 	}
