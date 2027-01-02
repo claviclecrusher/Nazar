@@ -57,7 +57,7 @@ interface Run {
 	end?: Promise<void>;
 }
 
-const viewCommands = ['aiReview.acceptAll', 'aiReview.rejectAll', 'aiReview.reviewAll', 'aiAssist.setApiKey', 'aiAssist.openSettings', 'aiAssist.openGlobalRules', 'aiAssist.summarizeCode', 'aiAssist.turnOnSummaryUpdates', 'aiAssist.turnOffSummaryUpdates', 'workbench.action.files.openFolder'] as const;
+const viewCommands = ['aiReview.acceptAll', 'aiReview.rejectAll', 'aiReview.reviewAll', 'aiAssist.setApiKey', 'aiAssist.openSettings', 'aiAssist.openGlobalRules', 'aiAssist.manageServerModels', 'aiAssist.manageApiKeys', 'aiAssist.summarizeCode', 'aiAssist.turnOnSummaryUpdates', 'aiAssist.turnOffSummaryUpdates', 'workbench.action.files.openFolder'] as const;
 type ViewCommand = typeof viewCommands[number];
 
 export type CommandAnswer = 'run' | 'always' | 'skip';

@@ -4,6 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import { addressesToTry, addressId, ModelServer, parseAddress, ServerAddress, ServerKind, ServerModel, serverNames } from './modelServers';
+import { RunOptions } from './ollama';
+import { runsOnServer } from './place';
 
 /** The connections a model can come from. */
 export type Provider = 'claude' | 'openai' | 'local' | 'connector';
@@ -21,18 +24,13 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** A model the user can pick: one model of one connection. */
 export interface ModelChoice {
-	/** `provider:model` */
+	/** `provider:model`, or `local@address:model` for another local server than the one at `aiAssist.local.baseUrl`. */
 	readonly id: string;
 	readonly provider: Provider;
 	readonly model: string;
 	readonly label: string;
-}
-
-/** A model as an OpenAI-compatible server reports it. */
-export interface ServerModel {
-	readonly id: string;
-	/** The model that `id` stands for now, such as `claude-opus-5-6`. Only the Connector reports it. */
-	readonly resolved?: string;
+	/** The server that has the model, for the local ones. */
+	readonly server?: Pick<ModelServer, 'baseUrl' | 'kind' | 'isGiven'>;
 }
 
 /** A resolved model with what is needed to call it. */
@@ -42,9 +40,15 @@ export interface ModelPick extends ModelChoice {
 	/** Base address, for the local connection and the Connector. */
 	readonly baseUrl: string | undefined;
 	readonly effort: Effort;
+	/** The program that runs the model, for the local ones. */
+	readonly kind?: ServerKind;
+	/** How Ollama is to run it. */
+	readonly run?: RunOptions;
 }
 
 export const secretName = (provider: Provider) => `aiAssist.key.${provider}`;
+/** The key of a local server that was added to the one at `aiAssist.local.baseUrl`. */
+export const serverSecretName = (baseUrl: string) => `aiAssist.key.local@${addressId(baseUrl)}`;
 const connectorModelsName = 'aiAssist.connector.models';
 const rememberedName = (purpose: Purpose) => `aiAssist.model.${purpose}`;
 
@@ -71,7 +75,14 @@ function modelLabel(provider: Provider, model: string, resolved?: string): strin
 	if (claude) {
 		return `Claude ${claude.family[0].toUpperCase()}${claude.family.slice(1)} ${claude.version}`;
 	}
-	return `${providerNames[provider]} · ${model}`;
+	// Over SSH the models are on the server, and not on the computer that the user sits at.
+	return `${provider === 'local' && runsOnServer() ? vscode.l10n.t("Server") : providerNames[provider]} · ${model}`;
+}
+
+/** The server and the model of the id of a local model, the server only when it is not the one at `aiAssist.local.baseUrl`. */
+function localModel(id: string): { readonly baseUrl?: string; readonly model: string } | undefined {
+	const match = /^local(?:@(?<baseUrl>https?:\/\/[^/]+(?:\/[^:]*)?))?:(?<model>.+)$/.exec(id);
+	return match?.groups && { baseUrl: match.groups.baseUrl, model: match.groups.model };
 }
 
 /** Settings, stored API keys and the list of models on offer. */
@@ -79,12 +90,13 @@ export class Settings {
 
 	/** What the Connector offers, asked for at most once a minute. */
 	private connectorModels: { readonly at: number; readonly baseUrl: string; readonly models: Promise<ServerModel[]> } | undefined;
-	private localModels: { readonly at: number; readonly baseUrl: string; readonly models: string[] } | undefined;
+	private localServers: { readonly at: number; readonly servers: Promise<ModelServer[]> } | undefined;
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
 		private readonly listServerModels: (baseUrl: string, key: string | undefined) => Promise<ServerModel[]>,
 		private readonly hasClaudeCredentials: () => Promise<boolean>,
+		private readonly findServers: (addresses: readonly ServerAddress[]) => Promise<ModelServer[]>,
 	) { }
 
 	private get config(): vscode.WorkspaceConfiguration {
@@ -139,6 +151,36 @@ export class Settings {
 		return this.config.get<string>('local.baseUrl', 'http://localhost:11434/v1').trim();
 	}
 
+	/** The addresses of further local servers. */
+	get addedServers(): string[] {
+		return this.config.get<string[]>('local.servers', []).map(address => parseAddress(String(address))).filter(address => address !== undefined);
+	}
+
+	async addServer(baseUrl: string, key: string): Promise<void> {
+		if (key) {
+			await this.context.secrets.store(serverSecretName(baseUrl), key);
+		} else {
+			await this.context.secrets.delete(serverSecretName(baseUrl));
+		}
+		const others = this.addedServers.filter(other => addressId(other) !== addressId(baseUrl));
+		await this.config.update('local.servers', [...others, baseUrl], vscode.ConfigurationTarget.Global);
+	}
+
+	async removeServer(baseUrl: string): Promise<void> {
+		await this.context.secrets.delete(serverSecretName(baseUrl));
+		await this.config.update('local.servers', this.addedServers.filter(other => addressId(other) !== addressId(baseUrl)), vscode.ConfigurationTarget.Global);
+	}
+
+	/** How Ollama runs the models. */
+	get run(): RunOptions {
+		return {
+			// Less than a minute would unload the model between two steps of the same answer.
+			unloadAfter: Math.max(1, this.config.get<number>('local.unloadAfterMinutes', 15)),
+			contextLength: Math.max(0, Math.round(this.config.get<number>('local.contextLength', 64_000))),
+			effort: this.config.get<string>('local.effort', '').trim(),
+		};
+	}
+
 	get connectorBaseUrl(): string {
 		return this.config.get<string>('connector.baseUrl', 'http://localhost:8787/v1').trim();
 	}
@@ -184,34 +226,59 @@ export class Settings {
 		return models.map(model => String(model).trim()).filter(model => model.length > 0);
 	}
 
-	/** Models of the local server: the configured ones, or else what the server reports (cached for a minute). */
-	private async local(): Promise<string[]> {
+	/** The model servers where AI Assist runs, and those at the addresses in the settings (looked for at most once a minute). */
+	servers(): Promise<ModelServer[]> {
+		if (!this.localServers || Date.now() - this.localServers.at >= 60_000) {
+			this.localServers = { at: Date.now(), servers: this.serverAddresses().then(addresses => this.findServers(addresses)) };
+		}
+		return this.localServers.servers;
+	}
+
+	private async serverAddresses(): Promise<ServerAddress[]> {
 		const baseUrl = this.localBaseUrl;
-		if (!baseUrl) {
+		const { addedServers } = this;
+		const [key, ...keys] = await Promise.all([this.key('local'), ...addedServers.map(address => this.context.secrets.get(serverSecretName(address)))]);
+		const isDefault = baseUrl === this.config.inspect<string>('local.baseUrl')?.defaultValue;
+		return addressesToTry([
 			// Without an address the client would send the code to OpenAI.
-			return [];
+			...(baseUrl ? [{ baseUrl, key, isGiven: !isDefault }] : []),
+			...addedServers.map((baseUrl, index): ServerAddress => ({ baseUrl, key: keys[index], isGiven: true })),
+		], this.config.get<boolean>('local.discover', true));
+	}
+
+	/** Whether `server` is the one at `aiAssist.local.baseUrl`. */
+	private isFirst({ baseUrl }: Pick<ModelServer, 'baseUrl'>): boolean {
+		return baseUrl === this.localBaseUrl;
+	}
+
+	/** The id of a model of a local server. */
+	localId(server: Pick<ModelServer, 'baseUrl'>, model: string): string {
+		return `local${this.isFirst(server) ? '' : `@${server.baseUrl}`}:${model}`;
+	}
+
+	/** Models of the local servers: what they report, or for the first one those in the settings. */
+	private async local(): Promise<ModelChoice[]> {
+		const servers = await this.servers();
+		const configured = this.localBaseUrl ? this.configured('local') : [];
+		const first = servers.find(server => this.isFirst(server)) ?? { baseUrl: this.localBaseUrl, kind: 'other' as const, isGiven: true };
+		const found = [
+			...configured.map(model => ({ server: first, model, isRemote: false })),
+			...servers.filter(server => !configured.length || !this.isFirst(server)).flatMap(server => server.models.map(({ id }) => ({ server, model: id, isRemote: !!server.details?.some(({ name, isRemote }) => isRemote && name === id) }))),
+		];
+		if (!found.length) {
+			// None are offered. Those in use stay, or the chat would send the code to another provider.
+			for (const id of new Set([...purposes.map(purpose => this.context.globalState.get<string>(rememberedName(purpose), '')), this.summaryModel])) {
+				const { baseUrl = this.localBaseUrl, model } = localModel(id) ?? {};
+				if (model && baseUrl) {
+					found.push({ server: { ...first, baseUrl }, model, isRemote: false });
+				}
+			}
 		}
-		const configured = this.configured('local');
-		if (configured.length) {
-			return configured;
-		}
-		const cached = this.localModels;
-		if (cached && cached.baseUrl === baseUrl && Date.now() - cached.at < 60_000) {
-			return cached.models;
-		}
-		let models: string[] = [];
-		try {
-			models = (await this.listServerModels(baseUrl, await this.key('local'))).map(model => model.id);
-		} catch {
-			// No local server running.
-		}
-		if (!models.length) {
-			// It offers no models. Those in use stay, or the chat would send the code to another provider.
-			const inUse = [...purposes.map(purpose => this.context.globalState.get<string>(rememberedName(purpose), '')), this.summaryModel];
-			models = [...new Set(inUse.filter(id => id.startsWith('local:')).map(id => id.slice('local:'.length)))];
-		}
-		this.localModels = { at: Date.now(), baseUrl, models };
-		return models;
+		return found.map(({ server, model, isRemote }) => {
+			const isTwice = found.some(other => other.model === model && other.server.baseUrl !== server.baseUrl);
+			const notes = [...(isTwice ? [`${serverNames[server.kind]}, ${URL.parse(server.baseUrl)?.host}`] : []), ...(isRemote ? [vscode.l10n.t("runs in the cloud")] : [])];
+			return { id: this.localId(server, model), provider: 'local', model, server, label: `${modelLabel('local', model)}${notes.length ? ` (${notes.join(', ')})` : ''}` };
+		});
 	}
 
 	/**
@@ -253,7 +320,7 @@ export class Settings {
 		if (openaiKey) {
 			add('openai', this.configured('openai'));
 		}
-		add('local', local);
+		out.push(...local);
 		for (const { id, resolved } of connector) {
 			out.push({ id: `connector:${id}`, provider: 'connector', model: id, label: modelLabel('connector', id, resolved) });
 		}
@@ -280,11 +347,14 @@ export class Settings {
 	}
 
 	private async pick(choice: ModelChoice): Promise<ModelPick> {
+		const { server } = choice;
 		return {
 			...choice,
-			key: await this.key(choice.provider),
-			baseUrl: this.baseUrl(choice.provider),
+			// A key goes to the address that it was entered for, and never to a server that was only found.
+			key: await (server && !this.isFirst(server) ? this.context.secrets.get(serverSecretName(server.baseUrl)) : this.key(choice.provider)),
+			baseUrl: server?.baseUrl ?? this.baseUrl(choice.provider),
 			effort: this.effort,
+			...(server ? { kind: server.kind, run: this.run } : {}),
 		};
 	}
 
@@ -298,7 +368,8 @@ export class Settings {
 		const remembered = this.context.globalState.get<string>(rememberedName(purpose));
 		return choices.find(c => c.id === remembered)
 			// Another one of the same connection when that one is gone: another connection can cost money, and gets the code.
-			?? choices.find(c => remembered?.startsWith(`${c.provider}:`))
+			?? choices.find(c => remembered && c.server && localModel(remembered) && localModel(remembered)?.baseUrl === localModel(c.id)?.baseUrl)
+			?? choices.find(c => remembered?.startsWith(`${c.provider}:`) || (c.server && remembered && localModel(remembered)))
 			// A completion has to be there before the user has typed it, and there are many of them.
 			?? (purpose === 'completion' ? choices.find(c => /haiku/.test(c.model)) : undefined)
 			?? choices[0];
@@ -311,6 +382,6 @@ export class Settings {
 	/** Forgets the cached model lists of the local server and the Connector. */
 	refresh(): void {
 		this.connectorModels = undefined;
-		this.localModels = undefined;
+		this.localServers = undefined;
 	}
 }

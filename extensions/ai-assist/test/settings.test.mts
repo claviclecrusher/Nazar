@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const configured: Record<string, unknown> = { 'claude.models': ['claude-opus-5-6'], 'summary.model': 'local:small' };
 const loader = Module as unknown as { _load(request: string, ...rest: unknown[]): unknown };
 const load = loader._load;
-loader._load = (request, ...rest) => request === 'vscode' ? { workspace: { getConfiguration: () => ({ get: (key: string, otherwise: unknown) => configured[key] ?? otherwise }) } } : load(request, ...rest);
+loader._load = (request, ...rest) => request === 'vscode' ? { env: {}, l10n: { t: (text: string) => text }, workspace: { getConfiguration: () => ({ get: (key: string, otherwise: unknown) => configured[key] ?? otherwise, inspect: () => undefined }) } } : load(request, ...rest);
 const { Settings } = require('../out/settings.js');
 
 test('the code does not go to another connection when the chosen model is gone', async () => {
@@ -20,7 +20,7 @@ test('the code does not go to another connection when the chosen model is gone',
 			globalState: { get: (key: string, otherwise: unknown) => key === 'aiAssist.model.chat' ? remembered ?? otherwise : otherwise, update: async () => { } },
 			secrets: { get: async (key: string) => key === 'aiAssist.key.connector' ? 'key' : undefined },
 		};
-		const settings = new Settings(context, (address: string) => address.includes('8787') ? Promise.resolve([{ id: 'connector-opus' }]) : listModels(), async () => false);
+		const settings = new Settings(context, async () => [{ id: 'connector-opus' }], async () => false, async (addresses: { baseUrl: string }[]) => [{ ...addresses[0], kind: 'ollama', models: await listModels().catch(() => []) }]);
 		return [await settings.current('chat'), (await settings.resolveSummaryModel().catch(() => undefined))?.id];
 	};
 	const isDown = () => Promise.reject(new Error('down'));
@@ -39,4 +39,37 @@ test('the code does not go to another connection when the chosen model is gone',
 		connector: ['connector:connector-opus', 'local:small'],
 		nothingChosen: ['claude:claude-opus-5-6', 'local:small'],
 	});
+});
+
+test('a key only goes to the server that it was entered for, and a model keeps its server', async () => {
+	const keys: Record<string, string> = { 'aiAssist.key.local': 'first', 'aiAssist.key.local@10.0.0.2:8000': 'second' };
+	configured['local.servers'] = ['http://10.0.0.2:8000'];
+	let remembered: string | undefined;
+	let tried: unknown;
+	const context = { globalState: { get: (key: string, otherwise: unknown) => key === 'aiAssist.model.chat' ? remembered ?? otherwise : otherwise, update: async () => { } }, secrets: { get: async (key: string) => keys[key] } };
+	const at = (baseUrl: string, kind: string, ...models: string[]) => ({ baseUrl, kind, models: models.map(id => ({ id })) });
+	let servers = [at('http://localhost:11434/v1', 'ollama', 'qwen', 'muse'), at('http://10.0.0.2:8000/v1', 'vllm', 'qwen'), at('http://127.0.0.1:8080/v1', 'llamacpp', 'gguf')];
+	const settings = new Settings(context, async () => [], async () => false, async (addresses: { baseUrl: string; key?: string }[]) => {
+		tried = addresses.map(({ baseUrl, key }) => [baseUrl, key]);
+		return servers;
+	});
+	const local = (await settings.choices()).filter(({ provider }: { provider: string }) => provider === 'local');
+	assert.deepStrictEqual(tried, [['http://localhost:11434/v1', 'first'], ['http://10.0.0.2:8000/v1', 'second'], ['http://127.0.0.1:8000/v1', undefined], ['http://127.0.0.1:8080/v1', undefined], ['http://127.0.0.1:1234/v1', undefined]]);
+	assert.deepStrictEqual(local.map(({ id, label }: { id: string; label: string }) => [id, label]), [
+		['local:qwen', 'Local · qwen (Ollama, localhost:11434)'], ['local:muse', 'Local · muse'],
+		['local@http://10.0.0.2:8000/v1:qwen', 'Local · qwen (vLLM, 10.0.0.2:8000)'], ['local@http://127.0.0.1:8080/v1:gguf', 'Local · gguf'],
+	]);
+	const resolved = async (id: string) => {
+		remembered = id;
+		const { model, baseUrl, key, kind } = await settings.resolve('chat');
+		return [model, baseUrl, key, kind];
+	};
+	assert.deepStrictEqual([await resolved('local:qwen'), await resolved('local@http://10.0.0.2:8000/v1:qwen'), await resolved('local@http://127.0.0.1:8080/v1:gguf'), await resolved('local@http://127.0.0.1:8080/v1:old')], [
+		['qwen', 'http://localhost:11434/v1', 'first', 'ollama'], ['qwen', 'http://10.0.0.2:8000/v1', 'second', 'vllm'], ['gguf', 'http://127.0.0.1:8080/v1', undefined, 'llamacpp'], ['gguf', 'http://127.0.0.1:8080/v1', undefined, 'llamacpp'],
+	]);
+	// With all of them down, the chosen one stays at its address: no other provider gets the code.
+	servers = [];
+	settings.refresh();
+	assert.deepStrictEqual(await resolved('local@http://10.0.0.2:8000/v1:qwen'), ['qwen', 'http://10.0.0.2:8000/v1', 'second', 'other']);
+	delete configured['local.servers'];
 });

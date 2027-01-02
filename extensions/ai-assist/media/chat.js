@@ -558,14 +558,18 @@
 		return out;
 	}
 
+	/** What the models where AI Assist runs are called. */
+	const serverModelsName = () => state.onServer ? 'Models on the Server…' : 'Local Models…';
+	const serverModels = (className = '') => actionButton(serverModelsName(), { type: 'command', command: 'aiAssist.manageServerModels' }, className);
+
 	/** The button that leads out of a problem. @param {{kind: string, provider: string} | undefined} problem */
 	function solution(problem) {
 		switch (problem?.kind) {
 			case 'noKey': return actionButton(`Add ${providerNames[problem.provider]} API Key…`, { type: 'setKey', provider: problem.provider }, 'primary');
 			case 'badKey': return actionButton('Change API Key…', { type: 'setKey', provider: problem.provider }, 'primary');
-			case 'noModel': return actionButton('Open Settings', { type: 'command', command: 'aiAssist.openSettings' });
+			case 'noModel': return problem.provider === 'local' ? serverModels() : actionButton('Open Settings', { type: 'command', command: 'aiAssist.openSettings' });
 			case 'unreachable': return problem.provider === 'connector' ? actionButton('Manage API Keys…', { type: 'command', command: 'aiAssist.manageApiKeys' })
-				: problem.provider === 'local' ? actionButton('Open Settings', { type: 'command', command: 'aiAssist.openSettings' })
+				: problem.provider === 'local' ? serverModels()
 				: state.onServer ? actionButton('Run on This Computer…', { type: 'choosePlace' }) : undefined;
 		}
 		return undefined;
@@ -647,6 +651,7 @@
 	const input = /** @type {HTMLTextAreaElement} */ (el('textarea', { rows: '2', placeholder: 'Ask about the project, or ask for a change. @ adds files.' }));
 	const suggestionList = el('div', { class: 'suggestions', role: 'listbox' });
 	suggestionList.hidden = true;
+	const manageModels = 'manage';
 	const modelSelect = /** @type {HTMLSelectElement} */ (el('select', { title: 'Model' }));
 	const modeSelect = /** @type {HTMLSelectElement} */ (el('select', { title: 'Mode' }, [
 		...Object.entries(modeNames).map(([mode, name]) => el('option', { value: mode, title: modeHelp[mode] }, [name])),
@@ -969,10 +974,11 @@
 				// The first start: nothing works before this.
 				empty.append(
 					el('p', { class: 'lead' }, ['Add an API key to start']),
-					el('p', {}, ['AI Assist talks to the model with your own key. The provider bills you for what you use.']),
+					el('p', {}, [`AI Assist talks to the model with your own key. The provider bills you for what you use. An open model that runs on ${state.onServer ? 'the server' : 'this computer'} needs no key.`]),
 					el('div', { class: 'actions' }, [
 						actionButton('Add Claude API Key…', { type: 'setKey', provider: 'claude' }, 'primary'),
-						actionButton('Use OpenAI, a Local Model or the Connector…', { type: 'command', command: 'aiAssist.setApiKey' }, 'quiet'),
+						serverModels(),
+						actionButton('Use OpenAI or the Connector…', { type: 'command', command: 'aiAssist.setApiKey' }, 'quiet'),
 					]),
 				);
 			} else {
@@ -1003,11 +1009,8 @@
 		renderChips();
 		renderQueue();
 
-		modelSelect.replaceChildren(...state.models.map(model => el('option', { value: model.id }, [model.label])));
-		if (state.model) {
-			modelSelect.value = state.model;
-		}
-		modelSelect.disabled = !state.models.length;
+		modelSelect.replaceChildren(...state.models.map(model => el('option', { value: model.id }, [model.label])), el('hr'), el('option', { value: manageModels }, [serverModelsName()]));
+		modelSelect.value = state.model ?? '';
 		modeSelect.value = state.mode;
 		modeSelect.title = modeHelp[state.mode] ?? 'Mode';
 		renderRunsOn();
@@ -1199,6 +1202,12 @@
 		}
 	});
 	modelSelect.addEventListener('change', () => {
+		if (modelSelect.value === manageModels) {
+			// An action and not a model.
+			modelSelect.value = state.model ?? '';
+			vscode.postMessage({ type: 'command', command: 'aiAssist.manageServerModels' });
+			return;
+		}
 		state.model = modelSelect.value;
 		vscode.postMessage({ type: 'setModel', id: modelSelect.value });
 	});
