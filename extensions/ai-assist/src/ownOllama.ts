@@ -13,6 +13,7 @@ import { promisify } from 'util';
 import * as zlib from 'zlib';
 import { ServerAddress } from './modelServers';
 import { Ollama } from './ollama';
+import { openDownload } from './serverRequest';
 
 // The Ollama that Nazar installs in the home folder, without the rights of an administrator, where there is none or
 // only one that is too old. It is the official program, in a folder of its own that can be deleted at any time. The
@@ -33,8 +34,8 @@ export function canInstall(): boolean {
 	return process.platform === 'linux' && !!architectures[process.arch];
 }
 
-export function isInstalled(): boolean {
-	return canInstall() && fs.existsSync(program);
+export async function isInstalled(): Promise<boolean> {
+	return canInstall() && await fs.promises.access(program).then(() => true, () => false);
 }
 
 /** Free bytes where `target` is, or is going to be. */
@@ -71,16 +72,14 @@ export async function install(signal: AbortSignal, onProgress: (completed: numbe
 		throw new Error(`Ollama needs about ${spaceNeeded / 1e9} GB in ${path.dirname(folder)}, and there is less.`);
 	}
 	const address = process.env.NAZAR_OLLAMA_DOWNLOAD || `https://ollama.com/download/ollama-linux-${architectures[process.arch]}.tar.zst`;
-	const response = await fetch(address, { signal });
-	if (!response.ok || !response.body) {
-		throw new Error(`${response.status} ${response.statusText} (${address})`);
-	}
-	const total = Number(response.headers.get('content-length') ?? 0);
+	const { content, size } = await openDownload(address, signal);
+	// Before its content is read: an error until then has to have somebody who hears it.
+	content.on('error', () => undefined);
 	await fs.promises.mkdir(path.dirname(folder), { recursive: true });
 	// Next to the old one until it is complete: an interrupted download leaves that as it was.
 	const fresh = await fs.promises.mkdtemp(`${folder}-`);
 	try {
-		await unpack(Readable.fromWeb(response.body), fresh, signal, bytes => onProgress(bytes, total));
+		await unpack(content, fresh, signal, bytes => onProgress(bytes, size));
 		const { stdout } = await promisify(execFile)(path.join(fresh, 'bin', 'ollama'), ['--version'], { signal });
 		if (!/version/.test(stdout)) {
 			throw new Error('The download is not Ollama.');
@@ -194,7 +193,7 @@ async function run(): Promise<void> {
 
 /** The own Ollama, started when it is installed and does not run. */
 export async function ownServer(): Promise<ServerAddress | undefined> {
-	if (!isInstalled()) {
+	if (!await isInstalled()) {
 		return undefined;
 	}
 	try {

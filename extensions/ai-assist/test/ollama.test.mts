@@ -16,6 +16,7 @@ const load = loader._load;
 loader._load = (request, ...rest) => request === 'vscode' ? { env: {}, l10n: { t: (text: string, ...values: unknown[]) => text.replace(/\{(\d)\}/g, (_, index) => String(values[index])) } } : load(request, ...rest);
 const { agentLoop, complete, completeCode, describeProblem } = require('../out/model.js');
 const { Ollama } = require('../out/ollama.js');
+const { openDownload } = require('../out/serverRequest.js');
 const { addressesToTry, findServers, isAtLeast, parseAddress } = require('../out/modelServers.js');
 
 const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) };
@@ -152,6 +153,27 @@ test('the servers that are found, and what they are', async () => {
 	} finally {
 		others.forEach(server => server.close());
 		await ollama.close();
+	}
+});
+
+test('a download from a server that closes the connection after it', async () => {
+	const size = 5_000_000;
+	const server = http.createServer((request, response) => request.url === '/latest' ? response.writeHead(302, { location: '/file' }).end()
+		: request.url === '/file' ? response.writeHead(200, { connection: 'close', 'content-length': size }).end(Buffer.alloc(size)) : response.writeHead(404).end());
+	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	try {
+		const download = await openDownload(`${url}/latest`, new AbortController().signal);
+		// Read slowly: everything was sent long before.
+		await new Promise(resolve => setTimeout(resolve, 200));
+		let bytes = 0;
+		for await (const piece of download.content) {
+			bytes += piece.length;
+		}
+		const missing = await openDownload(`${url}/missing`, new AbortController().signal).catch((error: { status: number }) => error.status);
+		assert.deepStrictEqual([download.size, bytes, missing], [size, size, 404]);
+	} finally {
+		server.close();
 	}
 });
 

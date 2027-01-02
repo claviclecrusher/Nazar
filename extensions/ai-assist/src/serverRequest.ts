@@ -113,6 +113,29 @@ export async function requestJson(url: string, options: RequestOptions = {}): Pr
 	return parse(await textOf(response, options.signal));
 }
 
+/**
+ * A file to download, and its size when that is known. Not with `fetch` either: in Node 24 that ended a download, and
+ * even the whole process, when the server closed the connection before everything was read.
+ */
+export async function openDownload(url: string, signal: AbortSignal): Promise<{ readonly content: http.IncomingMessage; readonly size: number }> {
+	let address = new URL(url);
+	for (let redirects = 0; redirects < 10; redirects++) {
+		const content = await open(address.href, { signal });
+		const { location } = content.headers;
+		if (!location || (content.statusCode ?? 0) < 300 || content.statusCode! > 399) {
+			await check(content, signal);
+			return { content, size: Number(content.headers['content-length'] ?? 0) };
+		}
+		content.resume();
+		const next = new URL(location, address);
+		if (address.protocol === 'https:' && next.protocol !== 'https:') {
+			break;
+		}
+		address = next;
+	}
+	throw new ServerConnectionError(`${address.host} sends the download somewhere else.`);
+}
+
 /** The JSON objects, one on each line, that a model server sends while it works. An error among them is thrown. */
 export async function* requestLines<T>(url: string, options: RequestOptions): AsyncGenerator<T> {
 	const response = await open(url, options);

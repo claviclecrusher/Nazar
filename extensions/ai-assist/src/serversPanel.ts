@@ -21,7 +21,7 @@ const recommended = { model: 'muse-glimmer-1.5:30b', name: 'Muse Glimmer 1.5', s
 
 /** Messages from the webview. */
 type FromView =
-	| { readonly type: 'ready' | 'refresh' | 'download' | 'downloadOther' | 'cancel' | 'addServer' | 'openSettings' }
+	| { readonly type: 'ready' | 'refresh' | 'download' | 'downloadOther' | 'cancel' | 'addServer' | 'changeTime' | 'changeLength' }
 	| { readonly type: 'removeServer'; readonly server: string }
 	| { readonly type: 'use' | 'unload' | 'delete'; readonly server: string; readonly model: string };
 
@@ -163,7 +163,11 @@ export class ServersPanel implements vscode.Disposable {
 			case 'downloadOther': return this.downloadOther();
 			case 'cancel': return this.source?.abort();
 			case 'addServer': return this.addServer();
-			case 'openSettings': return void await vscode.commands.executeCommand('workbench.action.openSettings', 'aiAssist.local');
+			case 'changeTime': return void await vscode.commands.executeCommand('workbench.action.openSettings', '@id:aiAssist.local.unloadAfterMinutes,aiAssist.local.effort');
+			case 'changeLength':
+				// Every server has its own, because their GPUs are different.
+				return void await (runsOnServer() ? vscode.commands.executeCommand('workbench.action.openRemoteSettings', { query: '@id:aiAssist.local.contextLength' })
+					: vscode.commands.executeCommand('workbench.action.openSettings', '@id:aiAssist.local.contextLength'));
 			case 'removeServer': {
 				await this.settings.removeServer(message.server);
 				await this.onDidChangeModels();
@@ -261,9 +265,10 @@ export class ServersPanel implements vscode.Disposable {
 					this.end({ state: 'failed', text: vscode.l10n.t("Install Ollama {0} or newer from ollama.com/download first, and start it. Nazar installs it by itself on Linux only.", recommended.needsVersion) });
 					return;
 				}
-				const go = isInstalled() ? vscode.l10n.t("Update and Download") : vscode.l10n.t("Install and Download");
-				const picked = await vscode.window.showInformationMessage(isInstalled() ? vscode.l10n.t("Update the Ollama of Nazar on {0}?", os.hostname()) : vscode.l10n.t("Install Ollama on {0}?", os.hostname()), {
-					modal: true, detail: vscode.l10n.t("The model needs Ollama {0} or newer, which runs it. Nazar downloads it from ollama.com into your home folder (~/.local/share/nazar/ollama), without the rights of an administrator. An Ollama that is there already stays as it is. Then the model is downloaded to {1}.", recommended.needsVersion, modelsFolder),
+				const isUpdate = await isInstalled();
+				const go = isUpdate ? vscode.l10n.t("Update and Download") : vscode.l10n.t("Install and Download");
+				const picked = await vscode.window.showInformationMessage(isUpdate ? vscode.l10n.t("Update the Ollama of Nazar on {0}?", os.hostname()) : vscode.l10n.t("Install Ollama on {0}?", os.hostname()), {
+					modal: true, detail: vscode.l10n.t("Ollama is the program that runs the model, which needs version {0} or newer. Nazar downloads it from ollama.com into your home folder (~/.local/share/nazar/ollama), without the rights of an administrator. An Ollama that is there already stays as it is. Then the model is downloaded to {1}.", recommended.needsVersion, modelsFolder),
 				}, go);
 				if (picked !== go) {
 					return;
@@ -292,6 +297,8 @@ export class ServersPanel implements vscode.Disposable {
 					report(vscode.l10n.t("Installing Ollama"), 0, 0, true);
 					await install(source.signal, (completed, total) => report(vscode.l10n.t("Installing Ollama"), completed, total));
 					await start();
+					// It is there from now on, also when the download of the model fails.
+					await this.onDidChangeModels();
 					server = { baseUrl: ownBaseUrl, kind: 'ollama', models: [], isGiven: true };
 				}
 				report(vscode.l10n.t("Starting the download"), 0, 0, true);
@@ -373,7 +380,9 @@ export class ServersPanel implements vscode.Disposable {
 			cards,
 			servers: rows,
 			unloadAfter: this.settings.run.unloadAfter,
+			contextLength: this.settings.run.contextLength.toLocaleString('en'),
 			hasOllama: servers.some(({ kind, problem }) => kind === 'ollama' && !problem),
+			canInstall: canInstall(),
 			recommended: isThere ? undefined : { name: recommended.name, size: gigabytes(recommended.size) },
 			download: this.download,
 		});

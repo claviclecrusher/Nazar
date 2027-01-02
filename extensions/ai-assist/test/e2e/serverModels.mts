@@ -160,7 +160,7 @@ const steps: Record<string, () => Promise<void>> = {
 		await answers('No local model server answers');
 		await (await chatOf(page)).locator('.messages button', { hasText: name }).last().click();
 		await press('Look Again');
-		await shows('there is none', /No model server was found/);
+		await editor.until('it is not there any more', async () => !/localhost:11434/.test(await (await tab()).locator('#servers').innerText()));
 		await picture('down');
 		ollama = await startOllama({ [muse]: { size: 19e9, capabilities: ['completion', 'tools'] } });
 		await press('Look Again');

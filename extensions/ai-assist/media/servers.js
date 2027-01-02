@@ -14,7 +14,7 @@
 	/** @typedef {{name: string, about: string, memory: string, isInUse: boolean, canUnload: boolean, canDelete: boolean}} Model */
 	/** @typedef {{server: string, name: string, address: string, note: string, problem: string, canRemove: boolean, models: Model[]}} Server */
 	/** @typedef {{state: string, text: string, part?: number}} Download */
-	/** @typedef {{host: string, cards: string, servers: Server[], unloadAfter: number, hasOllama: boolean, recommended?: {name: string, size: string}, download?: Download}} State */
+	/** @typedef {{host: string, cards: string, servers: Server[], unloadAfter: number, contextLength: string, hasOllama: boolean, canInstall: boolean, recommended?: {name: string, size: string}, download?: Download}} State */
 
 	/** @param {string} tag @param {string} className @param {(Node | string)[]} [children] */
 	function el(tag, className, children) {
@@ -95,7 +95,7 @@
 	}
 
 	/** @param {State} state */
-	function render({ host, cards, servers, unloadAfter, hasOllama, recommended, download: current }) {
+	function render({ host, cards, servers, unloadAfter, contextLength, hasOllama, canInstall, recommended, download: current }) {
 		const focused = /** @type {HTMLElement | null} */ (document.activeElement)?.dataset?.id;
 		main.replaceChildren(
 			el('h1', '', [host ? `Models on ${host}` : 'Local Models']),
@@ -113,14 +113,17 @@
 				])] : []),
 				download,
 				el('div', 'model', [
-					...(hasOllama ? [button('Download Another Model…', { type: 'downloadOther' }, 'start')] : []),
+					...(hasOllama || canInstall ? [button('Download Another Model…', { type: 'downloadOther' }, 'start')] : []),
 					button('Add Address…', { type: 'addServer' }),
 					button('Look Again', { type: 'refresh' }),
 				]),
 			]),
 			...(hasOllama ? [el('p', 'note', [
 				`${unloadAfter} ${unloadAfter === 1 ? 'minute' : 'minutes'} after the last question Ollama takes the model and what it remembers of the conversation out of memory. `,
-				button('Change…', { type: 'openSettings' }, 'link', 'settings of the models'),
+				button('Change…', { type: 'changeTime' }, 'link', 'how long models stay in memory'),
+			]), el('p', 'note', [
+				contextLength === '0' ? 'How much of a conversation a model sees is up to Ollama. ' : `A model sees up to ${contextLength} tokens of a conversation. More needs more memory. `,
+				button('Change…', { type: 'changeLength' }, 'link', 'how much a model sees'),
 			])] : []),
 		);
 		showDownload(current);
