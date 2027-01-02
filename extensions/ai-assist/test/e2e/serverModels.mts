@@ -60,6 +60,8 @@ if (ssh) {
 	await relay.start();
 	Object.assign(settings, await sshSettings('models-host', 'models', { ...options, port: String(relay.port) }, options.server!, out));
 	folder = `vscode-remote://ssh-remote+models-host${encodeURI(root)}`;
+	// The other tests give this user a key for Claude, and here there is to be none.
+	ssh(`sed -i '/ANTHROPIC_/d' ~/.profile`);
 	ssh(`pkill -u "$(id -u)" -f '[.]ssh-e2e/models/' ; rm -rf ~/models-e2e; mkdir -p '${root}'`);
 }
 const project = projectFolder(root, ssh);
