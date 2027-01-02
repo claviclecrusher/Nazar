@@ -205,6 +205,7 @@ interface IOperationManager {
 	getOperations(operationKind: OperationKind): Operation[];
 	isIdle(): boolean;
 	isRunning(operationKind: OperationKind): boolean;
+	isOnlyRunning(operationKind: OperationKind): boolean;
 	shouldDisableCommands(): boolean;
 	shouldShowProgress(): boolean;
 }
@@ -258,6 +259,11 @@ export class OperationManager implements IOperationManager {
 
 	isRunning(operationKind: OperationKind): boolean {
 		return this.operations.has(operationKind);
+	}
+
+	/** Whether all operations that are not read-only are of this kind. */
+	isOnlyRunning(operationKind: OperationKind): boolean {
+		return [...this.operations].every(([kind, operations]) => kind === operationKind || [...operations].every(operation => operation.readOnly));
 	}
 
 	shouldDisableCommands(): boolean {

@@ -7,36 +7,49 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { Uri } from 'vscode';
+import { LogOutputChannel, Uri, window } from 'vscode';
+import { Operation, OperationManager } from '../operation';
 import { Repository } from '../repository';
 
 interface IFileChangeHarness {
 	readonly isRepositoryHuge: false | { limit: number };
 	readonly root: string;
 	readonly dotGit: { path: string; commonPath?: string };
-	readonly operations: { isIdle(): boolean };
+	readonly operations: Pick<OperationManager, 'isIdle' | 'isOnlyRunning'>;
 	readonly logger: { trace(message: string): void };
 	eventuallyUpdateWhenIdleAndWait(): void;
+	isInGitFolder(uri: Uri): boolean;
 }
 
 const onFileChange = Reflect.get(Repository.prototype, 'onFileChange') as (this: IFileChangeHarness, uri: Uri) => void;
+const isInGitFolder = Reflect.get(Repository.prototype, 'isInGitFolder') as (this: IFileChangeHarness, uri: Uri) => boolean;
 
 suite('Repository - onFileChange', () => {
 	const base = path.join(path.sep, 'repos');
 	const root = path.join(base, 'worktree');
 	const dotGit = path.join(base, 'main', '.git', 'worktrees', 'worktree');
+	let logger: LogOutputChannel;
 
-	function scheduledUpdates(isRepositoryHuge: false | { limit: number }, paths: string[]): string[] {
+	suiteSetup(() => {
+		logger = window.createOutputChannel('git file change test', { log: true });
+	});
+
+	suiteTeardown(() => logger.dispose());
+
+	function scheduledUpdates(isRepositoryHuge: false | { limit: number }, paths: string[], running: readonly Operation[] = []): string[] {
 		const scheduled: string[] = [];
+		const operations = new OperationManager(logger);
+		running.forEach(operation => operations.start(operation));
 		for (const changedPath of paths) {
 			let updated = false;
 			const harness: IFileChangeHarness = {
 				isRepositoryHuge,
 				root,
 				dotGit: { path: dotGit, commonPath: path.join(base, 'main', '.git') },
-				operations: { isIdle: () => true },
+				operations,
 				logger: { trace: () => { } },
-				eventuallyUpdateWhenIdleAndWait: () => { updated = true; }
+				eventuallyUpdateWhenIdleAndWait: () => { updated = true; },
+				isInGitFolder(changed) { return isInGitFolder.call(this, changed); }
 			};
 			onFileChange.call(harness, Uri.file(changedPath));
 			if (updated) {
@@ -64,6 +77,19 @@ suite('Repository - onFileChange', () => {
 				path.join('main', '.git', 'worktrees', 'worktree')
 			],
 			notHuge: paths.map(p => path.relative(base, p))
+		});
+	});
+
+	test('a file that changes while an operation runs is not missed', () => {
+		const file = path.join(root, 'src', 'file.ts');
+		const paths = [file, path.join(dotGit, 'index'), path.join(base, 'main', '.git', 'refs')];
+
+		assert.deepStrictEqual({
+			status: scheduledUpdates(false, paths, [Operation.Status, Operation.CheckIgnore]),
+			commit: scheduledUpdates(false, paths, [Operation.Status, Operation.Commit])
+		}, {
+			status: paths.map(p => path.relative(base, p)),
+			commit: [path.relative(base, file)]
 		});
 	});
 });
