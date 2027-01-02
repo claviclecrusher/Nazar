@@ -11,7 +11,7 @@
 	const vscode = acquireVsCodeApi();
 	const main = /** @type {HTMLElement} */ (document.getElementById('servers'));
 
-	/** @typedef {{name: string, about: string, memory: string, isInUse: boolean, canUnload: boolean, canDelete: boolean}} Model */
+	/** @typedef {{name: string, about: string, memory: string, isInUse: boolean, canChat: boolean, canUnload: boolean, canDelete: boolean}} Model */
 	/** @typedef {{server: string, name: string, address: string, note: string, problem: string, canRemove: boolean, models: Model[]}} Server */
 	/** @typedef {{state: string, text: string, part?: number}} Download */
 	/** @typedef {{host: string, cards: string, servers: Server[], unloadAfter: number, contextLength: string, hasOllama: boolean, canInstall: boolean, recommended?: {name: string, size: string}, download?: Download}} State */
@@ -37,7 +37,7 @@
 	}
 
 	/** @param {Server} server @param {Model} model */
-	function modelRow({ server }, { name, about, memory, isInUse, canUnload, canDelete }) {
+	function modelRow({ server }, { name, about, memory, isInUse, canChat, canUnload, canDelete }) {
 		return el('div', 'model', [
 			el('div', 'about', [
 				el('div', 'name', [name, ...(isInUse ? [el('span', 'badge', ['in use in the chat'])] : [])]),
@@ -46,7 +46,7 @@
 			]),
 			el('div', 'actions', [
 				...(canUnload ? [button('Unload Now', { type: 'unload', server, model: name }, '', name)] : []),
-				...(isInUse ? [] : [button('Use in Chat', { type: 'use', server, model: name }, '', name)]),
+				...(isInUse || !canChat ? [] : [button('Use in Chat', { type: 'use', server, model: name }, '', name)]),
 				...(canDelete ? [button('Delete…', { type: 'delete', server, model: name }, '', name)] : []),
 			]),
 		]);

@@ -31,6 +31,8 @@ interface ModelRow {
 	readonly about: string;
 	readonly memory: string;
 	readonly isInUse: boolean;
+	/** The chat reads and changes files with tools. */
+	readonly canChat: boolean;
 	readonly canUnload: boolean;
 	readonly canDelete: boolean;
 }
@@ -146,7 +148,7 @@ export class ServersPanel implements vscode.Disposable {
 
 	private describe(error: unknown): string {
 		// What Ollama says about a download is about the model, and not about a question to it.
-		return error instanceof ServerError ? error.message : error instanceof ServerConnectionError ? vscode.l10n.t("The connection to the model server ended: {0}", error.message) : describeProblem(error, 'local').message;
+		return error instanceof ServerError ? /pull model manifest: file does not exist/.test(error.message) ? vscode.l10n.t("The library of Ollama has no model with this name.") : error.message : error instanceof ServerConnectionError ? vscode.l10n.t("The connection to the model server ended: {0}", error.message) : describeProblem(error, 'local').message;
 	}
 
 	private async onMessage(message: FromView): Promise<void> {
@@ -397,11 +399,12 @@ export class ServersPanel implements vscode.Disposable {
 }
 
 function modelRow(name: string, details: OllamaModel | undefined, loaded: LoadedModel | undefined, isInUse: boolean): ModelRow {
+	const hasTools = !details?.capabilities?.length || details.capabilities.includes('tools');
 	const about = !details ? [] : details.isRemote ? [vscode.l10n.t("runs in the cloud of Ollama: your code leaves this server")] : [
 		details.parameters, details.quantization, vscode.l10n.t("{0} on the disk", gigabytes(details.size)),
-		details.capabilities?.length && !details.capabilities.includes('tools') ? vscode.l10n.t("without tools, so not for the chat") : undefined,
+		hasTools ? undefined : vscode.l10n.t("without tools, so only for inline edits, completions and summaries"),
 	].filter(part => part);
-	return { name, about: about.join(' · '), memory: loaded ? describeMemory(loaded) : '', isInUse, canUnload: !!loaded, canDelete: !!details };
+	return { name, about: about.join(' · '), memory: loaded ? describeMemory(loaded) : '', isInUse, canChat: hasTools, canUnload: !!loaded, canDelete: !!details };
 }
 
 function describeMemory({ size, sizeOnGpu, expiresAt, contextLength }: LoadedModel): string {
