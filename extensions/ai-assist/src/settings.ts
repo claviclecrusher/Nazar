@@ -169,6 +169,15 @@ export class Settings {
 	async removeServer(baseUrl: string): Promise<void> {
 		await this.context.secrets.delete(serverSecretName(baseUrl));
 		await this.config.update('local.servers', this.addedServers.filter(other => addressId(other) !== addressId(baseUrl)), vscode.ConfigurationTarget.Global);
+		this.refresh();
+		for (const purpose of purposes) {
+			const remembered = localModel(this.context.globalState.get<string>(rememberedName(purpose), ''))?.baseUrl;
+			const other = remembered === baseUrl ? await this.current(purpose) : undefined;
+			if (other) {
+				// Or the model of the removed address would be back in the menu as soon as the other one does not answer.
+				await this.remember(purpose, other);
+			}
+		}
 	}
 
 	/** How Ollama runs the models. */

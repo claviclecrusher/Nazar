@@ -81,12 +81,13 @@
 		const isRunning = state.state === 'running';
 		download.append(el('div', `result ${state.state === 'done' ? 'ok' : state.state}`, [state.text]));
 		if (isRunning) {
-			const bar = /** @type {HTMLProgressElement} */ (el('progress', ''));
-			bar.setAttribute('aria-label', 'Download');
 			if (state.part !== undefined) {
+				const bar = /** @type {HTMLProgressElement} */ (el('progress', ''));
+				bar.setAttribute('aria-label', 'Download');
 				bar.value = state.part;
+				download.append(bar);
 			}
-			download.append(bar, button('Cancel', { type: 'cancel' }));
+			download.append(button('Cancel', { type: 'cancel' }));
 		}
 		for (const node of document.querySelectorAll('button.start')) {
 			/** @type {HTMLButtonElement} */ (node).disabled = isRunning;

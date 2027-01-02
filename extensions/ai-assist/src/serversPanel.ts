@@ -150,6 +150,9 @@ export class ServersPanel implements vscode.Disposable {
 	}
 
 	private async onMessage(message: FromView): Promise<void> {
+		if (message.type !== 'ready') {
+			this.forgetEnd();
+		}
 		switch (message.type) {
 			case 'ready': return this.update();
 			case 'refresh':
@@ -278,8 +281,10 @@ export class ServersPanel implements vscode.Disposable {
 				const report = (what: string, completed: number, total: number, isForced = false) => {
 					if (isForced || Date.now() - last > 500) {
 						last = Date.now();
-						const text = total ? vscode.l10n.t("{0}: {1} of {2}", what, gigabytes(completed), gigabytes(total)) : what;
-						progress.report({ message: text });
+						const part = total ? vscode.l10n.t("{0} of {1}", gigabytes(completed), gigabytes(total)) : '';
+						const text = part ? `${what}: ${part}` : what;
+						// The title of the notification says already which model it is.
+						progress.report({ message: what === name ? part : text });
 						this.setDownload({ state: 'running', text, part: total ? completed / total : undefined });
 					}
 				};
@@ -300,6 +305,7 @@ export class ServersPanel implements vscode.Disposable {
 			const use = vscode.l10n.t("Use in Chat");
 			vscode.window.showInformationMessage(vscode.l10n.t("{0} is ready.", name), use).then(async picked => {
 				if (picked === use) {
+					this.forgetEnd();
 					await this.use(done, model);
 					await this.update();
 				}
@@ -319,6 +325,13 @@ export class ServersPanel implements vscode.Disposable {
 	private setDownload(download: Download): void {
 		this.download = download;
 		this.panel?.webview.postMessage({ type: 'download', download });
+	}
+
+	/** How a download ended is news only until the next thing is done. */
+	private forgetEnd(): void {
+		if (this.download?.state !== 'running') {
+			this.download = undefined;
+		}
 	}
 
 	private end(download: Download): void {

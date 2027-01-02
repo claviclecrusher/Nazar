@@ -69,8 +69,25 @@
 }
 
 .download progress {
-	accent-color: var(--vscode-progressBar-background);
+	appearance: none;
+	background: var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	border: none;
+	border-radius: 2px;
 	flex: 1 1 160px;
+	height: 4px;
+	overflow: hidden;
+}
+
+.download progress::-webkit-progress-bar {
+	background: transparent;
+}
+
+.download progress::-webkit-progress-value {
+	background: var(--vscode-button-background);
+}
+
+.download:first-child {
+	margin-top: 0;
 }
 
 button:disabled {
