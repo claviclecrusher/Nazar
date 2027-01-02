@@ -18,13 +18,13 @@ function milliseconds(keepAlive) {
 }
 
 /**
- * @param {{ models?: Record<string, object>, script?: object[][], version?: string, port?: number, minute?: number, pullSteps?: number, pullPause?: number }} options
+ * @param {{ models?: Record<string, object>, script?: object[][], version?: string, port?: number, minute?: number, pullSteps?: number, pullPause?: number, loadPause?: number }} options
  * `models` are those on the disk, with what /api/tags tells about them. `script` is what a model does in each round: parts
  * that are `{ text }`, `{ thinking }`, `{ tool, input }` or `{ wait }`. `minute` is how many milliseconds a minute of
  * `keep_alive` takes.
  * @returns {Promise<{ url: string, requests: { path: string, body: any }[], loaded: Map<string, any>, close(): Promise<void> }>}
  */
-export async function startOllamaMock({ models = {}, script = [[{ text: 'Hello.' }]], version = '0.40.26', port = 0, minute = 60_000, pullSteps = 10, pullPause = 20 } = {}) {
+export async function startOllamaMock({ models = {}, script = [[{ text: 'Hello.' }]], version = '0.40.26', port = 0, minute = 60_000, pullSteps = 10, pullPause = 20, loadPause = 0 } = {}) {
 	const disk = new Map(Object.entries(models));
 	const loaded = new Map();
 	const requests = [];
@@ -113,6 +113,9 @@ export async function startOllamaMock({ models = {}, script = [[{ text: 'Hello.'
 			case 'GET /api/ps': return answer({ models: [...loaded].map(([name, { context, expires }]) => ({ name, model: name, size: 24_000_000_000, size_vram: 24_000_000_000, expires_at: expires.toISOString(), context_length: context })) });
 			case 'POST /api/show': return disk.has(body.model) ? answer({ capabilities: disk.get(body.model).capabilities, thinking: disk.get(body.model).thinking }) : answer({ error: `model '${body.model}' not found` }, 404);
 			case 'POST /api/generate': {
+				if (body.keep_alive !== 0) {
+					await pause(loadPause);
+				}
 				touch(body.model, body);
 				return answer({ model: body.model, response: '', done: true, done_reason: body.keep_alive === 0 ? 'unload' : 'load' });
 			}

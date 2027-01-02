@@ -55,6 +55,15 @@ export async function freeSpace(target: string): Promise<number> {
 /** Where the own Ollama has its models. */
 export const modelsFolder = process.env.OLLAMA_MODELS || path.join(os.homedir(), '.ollama', 'models');
 
+/** Bytes on the disk of downloads that were interrupted. The next one goes on from there. */
+export async function interruptedDownloads(): Promise<number> {
+	const blobs = path.join(modelsFolder, 'blobs');
+	const names = await fs.promises.readdir(blobs).catch((): string[] => []);
+	// The files have their full size from the start, with holes: only the blocks tell what is there.
+	const sizes = await Promise.all(names.filter(name => name.endsWith('-partial')).map(name => fs.promises.stat(path.join(blobs, name)).then(({ blocks }) => blocks * 512, () => 0)));
+	return sizes.reduce((sum, size) => sum + size, 0);
+}
+
 /** Counts the bytes that go through. */
 function counter(onBytes: (bytes: number) => void): Transform {
 	let bytes = 0;

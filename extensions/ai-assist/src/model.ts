@@ -370,6 +370,9 @@ export function completeCode(pick: ModelPick, system: string, user: string, toke
 		}
 		const server = ollama(pick);
 		if (server) {
+			if (!await server.isReady(pick.model, pick.run ?? defaultRun, signal)) {
+				return { text: '', cutOff: false };
+			}
 			// Also a model that cannot stop thinking needs room for the answer.
 			return ollamaAnswer(server, pick, system, user, AbortSignal.any([signal, AbortSignal.timeout(options.timeout)]), maxCompletionTokens + 1024);
 		}

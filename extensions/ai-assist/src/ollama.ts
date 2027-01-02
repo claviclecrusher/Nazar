@@ -79,6 +79,11 @@ const isSameModel = (a: string, b: string) => fullName(a).toLowerCase() === full
 /** The levels of thinking that the models have, which do not change. */
 const levels = new Map<string, Promise<readonly unknown[]>>();
 
+/** The models that this window asked something. Others that are in memory can be in use by somebody else. */
+const asked = new Set<string>();
+/** The models that are being loaded, or why that failed. */
+const loading = new Map<string, { problem?: unknown }>();
+
 export class Ollama {
 
 	private readonly root: string;
@@ -109,6 +114,42 @@ export class Ollama {
 	async isLoaded(model: string, signal: AbortSignal): Promise<boolean> {
 		const answer = await requestJson(`${this.root}/api/ps`, { key: this.key, signal }) as { readonly models?: readonly { readonly name: string }[] } | undefined;
 		return !!answer?.models?.some(({ name }) => isSameModel(name, model));
+	}
+
+	/** Whether this window asked `model` something, and did not only find it in memory. */
+	wasAsked(model: string): boolean {
+		return asked.has(this.id(model));
+	}
+
+	private id(model: string): string {
+		return `${this.root} ${fullName(model).toLowerCase()}`;
+	}
+
+	/**
+	 * Whether `model` is in memory. If not, it is loaded from now on, also when nobody waits for it any more: Ollama ends
+	 * the loading with the request that started it, and while the user types no request lasts long enough for that.
+	 */
+	async isReady(model: string, run: RunOptions, signal: AbortSignal): Promise<boolean> {
+		const id = this.id(model);
+		const before = loading.get(id);
+		if (before) {
+			if (before.problem) {
+				loading.delete(id);
+				throw before.problem;
+			}
+			return false;
+		}
+		if (await this.isLoaded(model, signal)) {
+			return true;
+		}
+		if (!loading.has(id)) {
+			asked.add(id);
+			const load: { problem?: unknown } = {};
+			loading.set(id, load);
+			requestJson(`${this.root}/api/generate`, { method: 'POST', key: this.key, body: { model, stream: false, keep_alive: `${run.unloadAfter}m`, ...(run.contextLength ? { options: { num_ctx: run.contextLength } } : {}) } })
+				.then(() => loading.delete(id), problem => load.problem = problem);
+		}
+		return false;
 	}
 
 	/** Takes the model and what it remembers of conversations out of memory now. */
@@ -166,6 +207,7 @@ export class Ollama {
 			},
 			stream: true,
 		};
+		asked.add(this.id(model));
 		let calls = 0;
 		for await (const { message, done, done_reason, prompt_eval_count = 0, eval_count = 0 } of requestLines<ChatEvent>(`${this.root}/api/chat`, { method: 'POST', key: this.key, body, signal })) {
 			const toolCalls = message?.tool_calls?.map(({ id, function: { name, arguments: input } }) => {

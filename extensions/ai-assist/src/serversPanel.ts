@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import { describeProblem, isCancellation } from './model';
 import { isAtLeast, lookAt, ModelServer, parseAddress, ServerKind, serverNames } from './modelServers';
 import { LoadedModel, Ollama, OllamaModel } from './ollama';
-import { canInstall, freeSpace, install, isInstalled, modelsFolder, ownBaseUrl, start } from './ownOllama';
+import { canInstall, freeSpace, install, interruptedDownloads, isInstalled, modelsFolder, ownBaseUrl, start } from './ownOllama';
 import { runsOnServer } from './place';
 import { ServerConnectionError, ServerError } from './serverRequest';
 import { Settings } from './settings';
@@ -64,7 +64,7 @@ function memoryNote(kind: ServerKind): string {
 		case 'llamacpp': return vscode.l10n.t("llama.cpp keeps its model in memory unless it is started with --sleep-idle-seconds, such as 900 for 15 minutes. Nazar cannot unload it.");
 		case 'lmstudio': return vscode.l10n.t("LM Studio unloads the models that it loaded for a request when nobody asks them any more. Those you loaded there yourself stay.");
 		case 'other': return vscode.l10n.t("Nazar cannot tell how long this server keeps its models in memory.");
-		case 'ollama': return '';
+		case 'ollama': return vscode.l10n.t("Everybody who uses this Ollama shares its models. The last question decides when a model leaves the memory and how much it sees, also for the others.");
 	}
 }
 
@@ -184,9 +184,20 @@ export class ServersPanel implements vscode.Disposable {
 			case 'use':
 				await this.use(server, message.model);
 				break;
-			case 'unload':
-				await new Ollama(server.baseUrl, server.key).unload(message.model);
+			case 'unload': {
+				const ollama = new Ollama(server.baseUrl, server.key);
+				if (server.baseUrl !== ownBaseUrl && !ollama.wasAsked(message.model)) {
+					const unload = vscode.l10n.t("Unload");
+					const picked = await vscode.window.showWarningMessage(vscode.l10n.t("Unload {0}?", message.model), {
+						modal: true, detail: vscode.l10n.t("This window has not used it. Somebody else may be using it, and would have to wait until it is loaded again."),
+					}, unload);
+					if (picked !== unload) {
+						return;
+					}
+				}
+				await ollama.unload(message.model);
 				break;
+			}
 			case 'delete': {
 				const remove = vscode.l10n.t("Delete");
 				const picked = await vscode.window.showWarningMessage(vscode.l10n.t("Delete {0} from the disk?", message.model), {
@@ -270,14 +281,14 @@ export class ServersPanel implements vscode.Disposable {
 				const isUpdate = await isInstalled();
 				const go = isUpdate ? vscode.l10n.t("Update and Download") : vscode.l10n.t("Install and Download");
 				const picked = await vscode.window.showInformationMessage(isUpdate ? vscode.l10n.t("Update the Ollama of Nazar on {0}?", os.hostname()) : vscode.l10n.t("Install Ollama on {0}?", os.hostname()), {
-					modal: true, detail: vscode.l10n.t("Ollama is the program that runs the model, which needs version {0} or newer. Nazar downloads it from ollama.com into your home folder (~/.local/share/nazar/ollama), without the rights of an administrator. An Ollama that is there already stays as it is. Then the model is downloaded to {1}.", recommended.needsVersion, modelsFolder),
+					modal: true, detail: (isUpdate ? vscode.l10n.t("It is stopped for that, also when another window uses it.") + ' ' : '') + vscode.l10n.t("Ollama is the program that runs the model, which needs version {0} or newer. Nazar downloads it from ollama.com into your home folder (~/.local/share/nazar/ollama), without the rights of an administrator. An Ollama that is there already stays as it is. Then the model is downloaded to {1}.", recommended.needsVersion, modelsFolder),
 				}, go);
 				if (picked !== go) {
 					return;
 				}
 			}
 			const free = !server || server.baseUrl === ownBaseUrl ? await freeSpace(modelsFolder) : undefined;
-			if (free !== undefined && free < size) {
+			if (free !== undefined && free + await interruptedDownloads() < size) {
 				this.end({ state: 'failed', text: vscode.l10n.t("The model needs {0} in {1}, and there are {2}. Another folder can be set with the variable OLLAMA_MODELS in ~/.profile.", gigabytes(size), modelsFolder, gigabytes(free)) });
 				return;
 			}
@@ -356,7 +367,7 @@ export class ServersPanel implements vscode.Disposable {
 			server: server.baseUrl,
 			name: [server.kind === 'other' ? vscode.l10n.t("Model server") : serverNames[server.kind], ...(server.version ? [server.version] : []), ...(server.baseUrl === ownBaseUrl ? [vscode.l10n.t("installed by Nazar")] : [])].join(' · '),
 			address: URL.parse(server.baseUrl)?.host ?? server.baseUrl,
-			note: server.problem ? '' : memoryNote(server.kind),
+			note: server.problem || server.baseUrl === ownBaseUrl ? '' : memoryNote(server.kind),
 			problem: !server.problem ? '' : server.problem instanceof ServerError && server.problem.status === 401 ? vscode.l10n.t("A program answers there that asks for a key. If it is a model server, add its address with the key.") : this.describe(server.problem),
 			canRemove: this.settings.addedServers.includes(server.baseUrl),
 			models: server.models.map(({ id }) => modelRow(id, server.details?.find(({ name }) => name === id), loaded.find(({ name }) => name === id), this.settings.localId(server, id) === current)),

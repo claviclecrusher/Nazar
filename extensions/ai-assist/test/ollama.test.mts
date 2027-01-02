@@ -77,6 +77,21 @@ test('a level of thinking that the model does not have is left out, and short an
 	}
 });
 
+test('a completion loads the model and does not wait for it', async () => {
+	const ollama = await startOllamaMock({ models: { [model]: details }, script: [[{ text: 'x = 1' }]], loadPause: 100 });
+	try {
+		const first = await completeCode(pick(ollama.url), 'system', 'user', token);
+		const second = await completeCode(pick(ollama.url), 'system', 'user', token);
+		await new Promise(resolve => setTimeout(resolve, 300));
+		const third = await completeCode(pick(ollama.url), 'system', 'user', token);
+		assert.deepStrictEqual([first.text, second.text, third.text, ollama.requests.filter(({ path }) => /generate|chat/.test(path)).map(({ path, body }) => [path, body.keep_alive, body.options.num_ctx])], [
+			'', '', 'x = 1', [['/api/generate', '15m', 64_000], ['/api/chat', '15m', 64_000]],
+		]);
+	} finally {
+		await ollama.close();
+	}
+});
+
 test('a model leaves the memory after the last question, and at once when it is told to', async () => {
 	const ollama = await startOllamaMock({ models: { [model]: details }, minute: 20 });
 	try {
