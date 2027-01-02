@@ -86,7 +86,7 @@ export async function install(signal: AbortSignal, onProgress: (completed: numbe
 	content.on('error', () => undefined);
 	await fs.promises.mkdir(path.dirname(folder), { recursive: true });
 	// Next to the old one until it is complete: an interrupted download leaves that as it was.
-	const fresh = await fs.promises.mkdtemp(`${folder}-`);
+	const fresh = await fs.promises.mkdtemp(path.join(path.dirname(folder), freshName(process.pid)));
 	try {
 		await unpack(content, fresh, signal, bytes => onProgress(bytes, size));
 		const { stdout } = await promisify(execFile)(path.join(fresh, 'bin', 'ollama'), ['--version'], { signal });
@@ -98,6 +98,20 @@ export async function install(signal: AbortSignal, onProgress: (completed: numbe
 		await fs.promises.rename(fresh, folder);
 	} finally {
 		await fs.promises.rm(fresh, { recursive: true, force: true });
+	}
+}
+
+/** What the folders begin with that this process installs into. The home folder can be the same on several computers. */
+const freshName = (id: number) => `${path.basename(folder)}-${os.hostname()}-${id}-`;
+
+/** Removes what installations left that could not clean up, because their window was closed or the server went down. */
+async function removeLeftovers(): Promise<void> {
+	const parent = path.dirname(folder);
+	for (const name of await fs.promises.readdir(parent).catch((): string[] => [])) {
+		const id = Number(/-(?<id>\d+)-[^-]+$/.exec(name)?.groups?.id);
+		if (id && name.startsWith(freshName(id)) && !await fs.promises.access(`/proc/${id}`).then(() => true, () => false)) {
+			await fs.promises.rm(path.join(parent, name), { recursive: true, force: true });
+		}
 	}
 }
 
@@ -201,8 +215,11 @@ async function run(): Promise<void> {
 	throw new Error(`Ollama did not start. ${(await fs.promises.readFile(logFile, 'utf8').catch(() => '')).trim().split('\n').at(-1) ?? ''} (${logFile})`);
 }
 
+let cleaning: Promise<void> | undefined;
+
 /** The own Ollama, started when it is installed and does not run. */
 export async function ownServer(): Promise<ServerAddress | undefined> {
+	cleaning ??= removeLeftovers().catch(error => console.error('[ai-assist] could not remove an old download', error));
 	if (!await isInstalled()) {
 		return undefined;
 	}

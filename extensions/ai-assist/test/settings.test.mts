@@ -13,6 +13,7 @@ const loader = Module as unknown as { _load(request: string, ...rest: unknown[])
 const load = loader._load;
 loader._load = (request, ...rest) => request === 'vscode' ? { env: {}, l10n: { t: (text: string) => text }, workspace: { getConfiguration: () => ({ get: (key: string, otherwise: unknown) => configured[key] ?? otherwise, inspect: () => undefined }) } } : load(request, ...rest);
 const { Settings } = require('../out/settings.js');
+const { ownBaseUrl } = require('../out/ownOllama.js');
 
 test('the code does not go to another connection when the chosen model is gone', async () => {
 	const chosen = async (remembered: string | undefined, listModels: () => Promise<{ id: string }[]>) => {
@@ -71,5 +72,23 @@ test('a key only goes to the server that it was entered for, and a model keeps i
 	servers = [];
 	settings.refresh();
 	assert.deepStrictEqual(await resolved('local@http://10.0.0.2:8000/v1:qwen'), ['qwen', 'http://10.0.0.2:8000/v1', 'second', 'other']);
+	// A model in the cloud of Ollama gets the code only when it was picked.
+	servers = [{ ...at('http://localhost:11434/v1', 'ollama', 'big-cloud'), details: [{ name: 'big-cloud', isRemote: true }] }];
+	settings.refresh();
+	assert.deepStrictEqual([await resolved('local:qwen'), await resolved('local:big-cloud')], [
+		['qwen', 'http://localhost:11434/v1', 'first', 'ollama'], ['big-cloud', 'http://localhost:11434/v1', 'first', 'ollama'],
+	]);
+	// The Ollama of Nazar is at another port on every server, and keeps its model there.
+	servers = [at('http://127.0.0.1:8080/v1', 'llamacpp', 'gguf'), at(ownBaseUrl, 'ollama', 'muse')];
+	settings.refresh();
+	assert.deepStrictEqual([settings.localId(servers[1], 'muse'), await resolved('local@nazar:muse')], ['local@nazar:muse', ['muse', ownBaseUrl, undefined, 'ollama']]);
+	// The chat shows a model that is gone: the next one gets the code only when the chat shows it, or when it was picked.
+	servers = [at('http://localhost:11434/v1', 'ollama', 'muse')];
+	settings.refresh();
+	const asked = async (shown: string, picked: string) => {
+		remembered = picked;
+		return settings.resolveShown({ id: shown, label: shown }).then(({ model }: { model: string }) => model, () => 'nobody');
+	};
+	assert.deepStrictEqual([await asked('local:qwen', 'local:qwen'), await asked('local:muse', 'local:qwen'), await asked('local:qwen', 'local:muse')], ['nobody', 'muse', 'muse']);
 	delete configured['local.servers'];
 });

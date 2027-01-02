@@ -13,7 +13,7 @@
 
 	/** @typedef {{name: string, about: string, memory: string, isInUse: boolean, canChat: boolean, canUnload: boolean, canDelete: boolean}} Model */
 	/** @typedef {{server: string, name: string, address: string, note: string, problem: string, canRemove: boolean, models: Model[]}} Server */
-	/** @typedef {{state: string, text: string, part?: number}} Download */
+	/** @typedef {{state: string, text: string, part?: number, goesOn?: boolean}} Download */
 	/** @typedef {{host: string, cards: string, servers: Server[], unloadAfter: number, contextLength: string, hasOllama: boolean, canInstall: boolean, recommended?: {name: string, size: string}, download?: Download}} State */
 
 	/** @param {string} tag @param {string} className @param {(Node | string)[]} [children] */
@@ -87,7 +87,7 @@
 				bar.value = state.part;
 				download.append(bar);
 			}
-			download.append(button('Cancel', { type: 'cancel' }), el('div', 'note whole', ['It stops when you close this window. The next download goes on from there.']));
+			download.append(button('Cancel', { type: 'cancel' }), el('div', 'note whole', [`It stops when you close this window. ${state.goesOn ? 'The next download goes on from there.' : 'The next one starts again.'}`]));
 		}
 		for (const node of document.querySelectorAll('button.start')) {
 			/** @type {HTMLButtonElement} */ (node).disabled = isRunning;

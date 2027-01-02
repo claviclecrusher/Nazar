@@ -53,6 +53,8 @@ interface Download {
 	readonly text: string;
 	/** From 0 to 1, when it is known. */
 	readonly part?: number;
+	/** The next download goes on from here. That of Ollama itself starts again. */
+	readonly goesOn?: boolean;
 }
 
 const gigabytes = (bytes: number) => `${bytes < 10e9 ? (bytes / 1e9).toFixed(1) : Math.round(bytes / 1e9)} GB`;
@@ -271,6 +273,7 @@ export class ServersPanel implements vscode.Disposable {
 			return;
 		}
 		const source = this.source = new AbortController();
+		let goesOn = false;
 		try {
 			let server = await this.target(model);
 			if (!server) {
@@ -303,7 +306,7 @@ export class ServersPanel implements vscode.Disposable {
 						const text = part ? `${what}: ${part}` : what;
 						// The title of the notification says already which model it is.
 						progress.report({ message: what === name ? part : text });
-						this.setDownload({ state: 'running', text, part: total ? completed / total : undefined });
+						this.setDownload({ state: 'running', text, part: total ? completed / total : undefined, goesOn });
 					}
 				};
 				if (!server) {
@@ -314,6 +317,7 @@ export class ServersPanel implements vscode.Disposable {
 					await this.onDidChangeModels();
 					server = { baseUrl: ownBaseUrl, kind: 'ollama', models: [], isGiven: true };
 				}
+				goesOn = true;
 				report(vscode.l10n.t("Starting the download"), 0, 0, true);
 				await new Ollama(server.baseUrl, server.key).pull(model, source.signal, ({ status, completed, total }) =>
 					total && completed < total ? report(name, completed, total) : report(total ? vscode.l10n.t("Checking the download") : status, 0, 0));
@@ -332,7 +336,7 @@ export class ServersPanel implements vscode.Disposable {
 			});
 		} catch (error) {
 			if (source.signal.aborted || isCancellation(error)) {
-				this.end({ state: 'failed', text: vscode.l10n.t("The download was stopped. The next one goes on from there.") });
+				this.end({ state: 'failed', text: goesOn ? vscode.l10n.t("The download was stopped. The next one goes on from there.") : vscode.l10n.t("The installation of Ollama was stopped. The next one starts again.") });
 			} else {
 				this.end({ state: 'failed', text: this.describe(error) });
 			}

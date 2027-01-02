@@ -169,7 +169,7 @@ export interface Problem {
 
 /** An error as the user gets to see it. `provider` is the one that was asked, where that is known. */
 export function describeProblem(err: unknown, provider: Provider | undefined = err instanceof Anthropic.APIError ? 'claude' : undefined): Problem {
-	const name = provider ? providerNames[provider] : vscode.l10n.t("The AI service");
+	const name = provider === 'local' ? vscode.l10n.t("The model server") : provider ? providerNames[provider] : vscode.l10n.t("The AI service");
 	if (isCancellation(err)) {
 		return { kind: 'other', message: vscode.l10n.t("Cancelled.") };
 	}

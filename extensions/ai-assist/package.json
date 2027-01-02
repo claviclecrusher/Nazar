@@ -344,6 +344,13 @@
         "mac": "ctrl+cmd+i"
       }
     ],
+    "configurationDefaults": {
+      "remote.portsAttributes": {
+        "/nazar/ollama/": {
+          "onAutoForward": "ignore"
+        }
+      }
+    },
     "configuration": {
       "title": "AI Assist",
       "properties": {
@@ -397,7 +404,7 @@
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "description": "Look for model servers where AI Assist runs (over SSH, on the server) and offer their models in the model menu: Ollama (port 11434), vLLM (8000), llama.cpp (8080) and LM Studio (1234). They are only asked for their list of models. Code goes to a model only once you pick it."
+          "description": "Look for model servers where AI Assist runs (over SSH, on the server) and offer their models in the model menu: Ollama (port 11434), vLLM (8000), llama.cpp (8080) and LM Studio (1234). They are only asked for their list of models. A model gets your code only once the model menu shows it as the picked one. When the one you picked is not there, such as on another server, that is another one of these, but never one that runs in the cloud."
         },
         "aiAssist.local.servers": {
           "type": "array",

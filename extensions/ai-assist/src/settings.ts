@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 import { addressesToTry, addressId, ModelServer, parseAddress, ServerAddress, ServerKind, ServerModel, serverNames } from './modelServers';
 import { RunOptions } from './ollama';
+import { ownBaseUrl } from './ownOllama';
 import { runsOnServer } from './place';
 
 /** The connections a model can come from. */
@@ -24,13 +25,19 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** A model the user can pick: one model of one connection. */
 export interface ModelChoice {
-	/** `provider:model`, or `local@address:model` for another local server than the one at `aiAssist.local.baseUrl`. */
+	/**
+	 * `provider:model`, or `local@address:model` for another local server than the one at `aiAssist.local.baseUrl`. The
+	 * Ollama that Nazar installed is `local@nazar:model`: its port is another one on every server, and there the one of
+	 * this server can belong to somebody else.
+	 */
 	readonly id: string;
 	readonly provider: Provider;
 	readonly model: string;
 	readonly label: string;
 	/** The server that has the model, for the local ones. */
 	readonly server?: Pick<ModelServer, 'baseUrl' | 'kind' | 'isGiven'>;
+	/** A local server hands what it is asked to another computer, such as the cloud of Ollama. */
+	readonly isRemote?: boolean;
 }
 
 /** A resolved model with what is needed to call it. */
@@ -81,8 +88,8 @@ function modelLabel(provider: Provider, model: string, resolved?: string): strin
 
 /** The server and the model of the id of a local model, the server only when it is not the one at `aiAssist.local.baseUrl`. */
 function localModel(id: string): { readonly baseUrl?: string; readonly model: string } | undefined {
-	const match = /^local(?:@(?<baseUrl>https?:\/\/[^/]+(?:\/[^:]*)?))?:(?<model>.+)$/.exec(id);
-	return match?.groups && { baseUrl: match.groups.baseUrl, model: match.groups.model };
+	const match = /^local(?:@(?<baseUrl>nazar|https?:\/\/[^/]+(?:\/[^:]*)?))?:(?<model>.+)$/.exec(id);
+	return match?.groups && { baseUrl: match.groups.baseUrl === 'nazar' ? ownBaseUrl : match.groups.baseUrl, model: match.groups.model };
 }
 
 /** Settings, stored API keys and the list of models on offer. */
@@ -268,31 +275,32 @@ export class Settings {
 
 	/** The id of a model of a local server. */
 	localId(server: Pick<ModelServer, 'baseUrl'>, model: string): string {
-		return `local${this.isFirst(server) ? '' : `@${server.baseUrl}`}:${model}`;
+		return `local${this.isFirst(server) ? '' : `@${server.baseUrl === ownBaseUrl ? 'nazar' : server.baseUrl}`}:${model}`;
 	}
 
 	/** Models of the local servers: what they report, or for the first one those in the settings. */
 	private async local(): Promise<ModelChoice[]> {
 		const servers = await this.servers();
 		const configured = this.localBaseUrl ? this.configured('local') : [];
-		const first = servers.find(server => this.isFirst(server)) ?? { baseUrl: this.localBaseUrl, kind: 'other' as const, isGiven: true };
+		const serverAt = (baseUrl: string) => servers.find(server => server.baseUrl === baseUrl) ?? { baseUrl, kind: 'other' as const, isGiven: true };
+		const first = serverAt(this.localBaseUrl);
 		const found = [
 			...configured.map(model => ({ server: first, model, isRemote: false })),
 			...servers.filter(server => !configured.length || !this.isFirst(server)).flatMap(server => server.models.map(({ id }) => ({ server, model: id, isRemote: !!server.details?.some(({ name, isRemote }) => isRemote && name === id) }))),
 		];
-		if (!found.length) {
-			// None are offered. Those in use stay, or the chat would send the code to another provider.
+		if (found.every(({ isRemote }) => isRemote)) {
+			// None that run here are offered. Those in use stay, or the chat would send the code to another provider.
 			for (const id of new Set([...purposes.map(purpose => this.context.globalState.get<string>(rememberedName(purpose), '')), this.summaryModel])) {
 				const { baseUrl = this.localBaseUrl, model } = localModel(id) ?? {};
-				if (model && baseUrl) {
-					found.push({ server: { ...first, baseUrl }, model, isRemote: false });
+				if (model && baseUrl && !found.some(other => other.model === model && other.server.baseUrl === baseUrl)) {
+					found.push({ server: serverAt(baseUrl), model, isRemote: false });
 				}
 			}
 		}
 		return found.map(({ server, model, isRemote }) => {
 			const isTwice = found.some(other => other.model === model && other.server.baseUrl !== server.baseUrl);
 			const notes = [...(isTwice ? [`${serverNames[server.kind]}, ${URL.parse(server.baseUrl)?.host}`] : []), ...(isRemote ? [vscode.l10n.t("runs in the cloud")] : [])];
-			return { id: this.localId(server, model), provider: 'local', model, server, label: `${modelLabel('local', model)}${notes.length ? ` (${notes.join(', ')})` : ''}` };
+			return { id: this.localId(server, model), provider: 'local', model, server, isRemote, label: `${modelLabel('local', model)}${notes.length ? ` (${notes.join(', ')})` : ''}` };
 		});
 	}
 
@@ -351,6 +359,16 @@ export class Settings {
 		return this.pick(choices.find(c => c.id === choiceId) ?? this.preferred(purpose, choices));
 	}
 
+	/** The model for the chat, which shows `shown` as the picked one. Another gets the code only once the chat shows that one, or the user picked it. */
+	async resolveShown(shown: ModelChoice | undefined): Promise<ModelPick> {
+		const pick = await this.resolve('chat');
+		if (shown && pick.id !== shown.id && pick.id !== this.context.globalState.get<string>(rememberedName('chat'))) {
+			this.refresh();
+			throw new Error(vscode.l10n.t("{0} is not there any more, so nothing was sent. The model below is another one now: try again to ask that one, or pick the one you want.", shown.label));
+		}
+		return pick;
+	}
+
 	/** The model for summaries and recommendations. Never another than the chosen one, which could cost money. */
 	async resolveSummaryModel(): Promise<ModelPick> {
 		const id = this.summaryModel;
@@ -381,13 +399,15 @@ export class Settings {
 
 	private preferred(purpose: Purpose, choices: readonly ModelChoice[]): ModelChoice {
 		const remembered = this.context.globalState.get<string>(rememberedName(purpose));
+		// A model that is not where its server is gets the code only when it was picked.
+		const others = choices.filter(c => !c.isRemote);
 		return choices.find(c => c.id === remembered)
 			// Another one of the same connection when that one is gone: another connection can cost money, and gets the code.
-			?? choices.find(c => remembered && c.server && localModel(remembered) && localModel(remembered)?.baseUrl === localModel(c.id)?.baseUrl)
-			?? choices.find(c => remembered?.startsWith(`${c.provider}:`) || (c.server && remembered && localModel(remembered)))
+			?? others.find(c => remembered && c.server && localModel(remembered) && localModel(remembered)?.baseUrl === localModel(c.id)?.baseUrl)
+			?? others.find(c => remembered?.startsWith(`${c.provider}:`) || (c.server && remembered && localModel(remembered)))
 			// A completion has to be there before the user has typed it, and there are many of them.
-			?? (purpose === 'completion' ? choices.find(c => /haiku/.test(c.model)) : undefined)
-			?? choices[0];
+			?? (purpose === 'completion' ? others.find(c => /haiku/.test(c.model)) : undefined)
+			?? others[0] ?? choices[0];
 	}
 
 	remember(purpose: Purpose, choiceId: string): Thenable<void> {

@@ -24,7 +24,7 @@ import { Projects, Said, Scope } from './projects';
 import { chatPrompt } from './prompts';
 import { readRules, Rules, rulesFolders } from './rules';
 import { followRunLocation, runLocation } from './runLocation';
-import { Provider, Settings } from './settings';
+import { ModelChoice, Provider, Settings } from './settings';
 import { duration, keepEnds, plainOutput } from './textEdits';
 import { SymbolMap } from './symbolMap';
 import { appendToLog, exists } from './tempFiles';
@@ -251,9 +251,13 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
 	/** The messages the webview has. */
 	private shown: readonly ChatMessage[] = [];
 
+	/** The model that the webview shows as the picked one. */
+	private shownModel: ModelChoice | undefined;
+
 	private async postState(): Promise<void> {
 		await this.loaded;
 		const [models, model, missingKey] = await Promise.all([this.settings.choices(), this.settings.current('chat'), this.settings.missingKey()]);
+		this.shownModel = models.find(({ id }) => id === model);
 		// Only what is new: a long conversation has megabytes, and over SSH they come from the server.
 		const history = this.history.slice();
 		const changed = history.findIndex((message, index) => message !== this.shown[index]);
@@ -859,6 +863,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
 	}
 
 	private async answer(run: Run): Promise<void> {
+		// What the user saw when asking. The state that is shown from here on can have another one.
+		const { shownModel } = this;
 		await Promise.all([this.save(), this.postState()]);
 		const isCurrent = () => this.running === run;
 		const post = (message: object) => {
@@ -878,7 +884,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
 		};
 		let provider: Provider = 'claude';
 		try {
-			const pick = await this.settings.resolve('chat');
+			const pick = await this.settings.resolveShown(shownModel);
 			provider = pick.provider;
 			run.answer.model = pick.model;
 			const withCommands = canRunCommands(this.context);
